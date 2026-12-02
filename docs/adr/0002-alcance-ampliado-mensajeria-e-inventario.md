@@ -4,6 +4,10 @@
 
 Aceptado, 2026-11-11.
 
+*Reemplazado parcialmente por el [ADR 0004](0004-recorte-de-alcance-inventario.md) (2026-11-20),
+en la parte de inventario, y por el [ADR 0006](0006-canales-de-mensajeria.md) (2026-12-02), en
+la exclusión de la API oficial de WhatsApp.*
+
 Complementa el [ADR 0001](0001-stack-tecnologico.md): el stack que allí se fija se mantiene y
 este ADR solo le agrega piezas. Reemplaza las menciones del ADR 0001 a la página pública de
 consulta, que deja de formar parte del alcance.
