@@ -52,10 +52,11 @@ Informe de impacto de sincronización (Sync Impact Report)
   2. La CI necesitará un servicio de PostgreSQL para las pruebas de aislamiento. Tarea aparte:
      `.github/` no se toca en esta enmienda.
   3. La restricción de costo deja dos cosas fuera por ahora: publicar en la App Store de iOS
-     exige la cuota anual del Apple Developer Program (https://developer.apple.com/programs/),
-     y las plantillas de utilidad de WhatsApp dentro de la ventana de 24 horas se cobran desde
-     el 1 de octubre de 2026
-     (https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing).
+     exige la cuota anual del Apple Developer Program (https://developer.apple.com/programs/,
+     consultado el 2026-12-02), y las plantillas de utilidad de WhatsApp dentro de la ventana de
+     24 horas se cobran desde el 1 de octubre de 2026
+     (https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing,
+     consultado el 2026-12-02).
      Ninguna bloquea el plan: el móvil se publica primero en Android y WhatsApp se desarrolla
      contra el número de prueba.
 - Cambio de versión: 1.3.1 → 1.3.2 (PATCH; enmienda del 2026-11-24): el cliente HTTP es

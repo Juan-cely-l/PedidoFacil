@@ -51,3 +51,4 @@ Decidido en los ADR, pero **nada de esto está construido todavía**; no lo des 
 - No modifiques `.github/`, `.pre-commit-config.yaml`, la configuración de herramientas en `pyproject.toml` ni la constitución sin pedírmelo.
 - Interfaz, docstrings, mensajes y nombres de pruebas en español; identificadores de código en inglés.
 - La IA nunca calcula precios ni totales; si una prueba o un plan lo propone, detente y avísame.
+- Toda afirmación sobre precios, límites o políticas de un servicio externo lleva su URL y la fecha de consulta («consultado el AAAA-MM-DD»); si no hay fuente, no se escribe la afirmación.
