@@ -1,5 +1,27 @@
 <!--
 Informe de impacto de sincronización (Sync Impact Report)
+- Cambio de versión: 2.0.0 → 2.1.0 (MINOR; enmienda del 2026-12-08, PED-112)
+- Origen: enmienda originada en el trabajo, no cambio de alcance. La prueba de concurrencia de la
+  numeración de cotizaciones de PED-112 (specs/006-aislamiento-entre-negocios, research R13) solo
+  se puede observar en PostgreSQL, y no cabía en la excepción tal como estaba escrita.
+- Motivo: la redacción de 2.0.0 nombraba una tecnología (Row-Level Security) en lugar del
+  criterio que justifica la excepción: comportamiento que SQLite no tiene. La prueba de
+  concurrencia lo dejó al descubierto: el bloqueo de filas concurrente tampoco existe en SQLite,
+  que bloquea la base entera para escribir.
+- Por qué MINOR y no PATCH: la excepción se ensancha y permite más que antes (pruebas contra
+  PostgreSQL de comportamientos que SQLite no implementa, no solo de aislamiento con RLS). Es una
+  ampliación material de la guía, no una aclaración sin cambio semántico.
+- Principios modificados (sin cambio de título):
+  - II. Pruebas deterministas y aisladas: la excepción a SQLite en memoria pasa de «las pruebas
+    que verifican el aislamiento entre negocios» a «las pruebas de comportamientos que SQLite no
+    implementa: el aislamiento con Row-Level Security y el bloqueo de filas concurrente». Se
+    conserva intacta la condición «una instancia local o un servicio de la CI, nunca la base de
+    producción».
+- Principios añadidos: ninguno
+- Secciones añadidas o eliminadas: ninguna
+- Plantillas dependientes: no se modifican (leen la constitución en tiempo de ejecución).
+  CLAUDE.md no repite esta regla.
+- TODO diferidos: ninguno nuevo. El servicio de PostgreSQL en la CI sigue pendiente en PED-113.
 - Cambio de versión: 1.3.2 → 2.0.0 (MAJOR: se retiran o relajan exigencias escritas para abrir
   la versión 2 del producto; enmienda del 2026-12-02, PED-109; ADR 0005, 0006 y 0007)
 - Por qué MAJOR: el principio IV prohibía expresamente los frameworks de frontend y la API
@@ -133,10 +155,10 @@ persona, y es lo que permite retomarlo después de semanas sin perder el hilo.
 - La Bot API de Telegram DEBE simularse con `httpx2.MockTransport`.
 - Las pruebas NUNCA DEBEN llamar a Google: el cliente OAuth se sustituye con
   `app.dependency_overrides` o `httpx2.MockTransport`.
-- La base de datos de pruebas DEBE ser SQLite en memoria, salvo en las pruebas que verifican el
-  aislamiento entre negocios: esas DEBEN correr contra PostgreSQL (una instancia local o un
-  servicio de la CI, nunca la base de producción), porque Row-Level Security no existe en SQLite
-  (ADR 0005).
+- La base de datos de pruebas DEBE ser SQLite en memoria, salvo las pruebas de comportamientos
+  que SQLite no implementa —el aislamiento con Row-Level Security y el bloqueo de filas
+  concurrente—: esas DEBEN correr contra PostgreSQL (una instancia local o un servicio de la CI,
+  nunca la base de producción).
 - Cuando un comportamiento dependa del día actual, la fecha DEBE congelarse con
   `time-machine`.
 - Las pruebas unitarias (servicios y lógica, sin HTTP) van en `tests/unit`; las de integración
@@ -276,4 +298,4 @@ que no entrega las filas ajenas, el aislamiento no depende de que cada consulta 
   DEBE justificarse en la sección de complejidad (Complexity Tracking) de `plan.md`.
 - La guía operativa para el agente de desarrollo está en `CLAUDE.md`.
 
-**Versión**: 2.0.0 | **Ratificada**: 2026-11-11 | **Última enmienda**: 2026-12-02
+**Versión**: 2.1.0 | **Ratificada**: 2026-11-11 | **Última enmienda**: 2026-12-08
