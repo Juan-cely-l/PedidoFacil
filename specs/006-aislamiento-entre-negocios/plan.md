@@ -68,12 +68,12 @@ servicio con firma nueva, 2 routers, el bot y la siembra.
 No queda ningún «NEEDS CLARIFICATION»: las incógnitas técnicas se resolvieron en
 [research.md](research.md) (R1 a R13).
 
-## Verificación de la constitución (2.0.0)
+## Verificación de la constitución (2.1.0)
 
 | Principio | Estado en PED-112 |
 |---|---|
 | **I. TDD obligatorio** | Cumple. Tres ciclos rojo → verde → refactor, con parada para revisión después de cada rojo (ver «Orden de las pruebas»). Commits `test(PED-112)`, `feat(PED-112)`, `refactor(PED-112)` |
-| **II. Pruebas deterministas** | Cumple, con una excepción justificada. Todo en SQLite en memoria salvo la prueba de concurrencia de la numeración, que corre contra un PostgreSQL **local** (sin red externa, sin `sleep`, determinista por espera de bloqueo; research R13). El principio admite PostgreSQL «en las pruebas que verifican el aislamiento entre negocios»; esta prueba se acoge porque la numeración por negocio existe para no filtrar el volumen de un negocio a otro (FR-005). Ver «Seguimiento de complejidad». IA con `FunctionModel`/`TestModel`; bot con `MockTransport`. La verificación en Neon (FR-009) es manual, fuera de la suite y contra una rama desechable, nunca producción |
+| **II. Pruebas deterministas** | Cumple. Todo en SQLite en memoria salvo la prueba de concurrencia de la numeración, que corre contra un PostgreSQL **local** (sin red externa, sin `sleep`, determinista por espera de bloqueo; research R13). La 2.1.0 lo permite expresamente: «el bloqueo de filas concurrente» es un comportamiento que SQLite no implementa. La enmienda se hizo en esta rama, en un commit propio, como prerrequisito de esta prueba. IA con `FunctionModel`/`TestModel`; bot con `MockTransport`. La verificación en Neon (FR-009) es manual, fuera de la suite y contra una rama desechable, nunca producción |
 | **III. Calidad como puerta** | Cumple. `pytest`, `ruff check`, `ruff format`, `mypy` antes de cada commit verde y refactor; cobertura ≥ 80 % con ramas |
 | **IV. Stack fijo, YAGNI** | Cumple. Sin dependencias; `Business` solo con lo que esta rama usa (`id`, `name`, `last_quote_number`) |
 | **V. La IA asiste, el humano decide** | Cumple sin cambios: la IA no ve ni calcula precios; los ítems cotizables y sus precios salen del catálogo **del negocio** |
@@ -248,7 +248,7 @@ Las demás pruebas rojas del ciclo, en el orden en que se escriben:
 | 9 | El mismo número de cotización se permite en dos negocios y se rechaza dentro de uno | Igual que 1 |
 | 10 | La reversión con un negocio conserva todos los datos | Igual que 1 |
 | 11 | La reversión con dos negocios falla con «hay 2 negocios» y no cambia nada (FR-010) | Igual que 1 |
-| 12 | `tests/unit/test_business.py`: el puente devuelve el negocio que crea la migración | `ModuleNotFoundError: No module named 'app.services.business'` |
+| 12 | `tests/unit/test_business.py`: el puente devuelve el negocio que crea la migración | `NotImplementedError` del esqueleto `provisional_business_id()` (convención del proyecto: nunca `ImportError` en el rojo) |
 | 13 | Guarda: el literal del negocio 1 no aparece en `app/` fuera del puente y de la migración, y la web, el bot y la siembra importan el puente | `AssertionError` que lista las entradas que no importan el puente (la web, el bot y la siembra) |
 | 14 | Crear un producto o una variante con `business_id=2` los registra en el negocio 2 | `TypeError: create_product() got an unexpected keyword argument 'business_id'` |
 | 15 | Cotizar con `business_id=2` registra la cotización y sus líneas en el negocio 2, con el número siguiente **de ese negocio** (A recibe el 1 aunque B tenga 40) | `TypeError: quote_message() got an unexpected keyword argument 'business_id'` |
@@ -263,8 +263,11 @@ debilitan):
   verde). Las fixtures `session` y `auth_app` crean el negocio 1.
 
 **Verde mínimo**: `Business`, columnas y restricciones en los modelos, la migración, el puente,
-`business_id` en las firmas **para escribir**, y el contador de números. Las lecturas todavía no
-filtran: eso lo exige el ciclo 2.
+`business_id` en las firmas **de las funciones que escriben** (`create_product`, `add_variant`,
+`quote_message`, `seed_catalog`), y el contador de números. Las funciones de lectura **no**
+cambian de firma en este ciclo: ruff tiene activa la regla `ARG` (argumentos sin usar), así que
+agregarles `business_id` sin filtrar no pasa la puerta de calidad, y filtrar ya haría pasar el
+ciclo 2 sin rojo.
 
 El contador se implementa desde este verde como manda research R4: `next_quote_number` hace
 **una sola** instrucción `UPDATE business … RETURNING last_quote_number`, sin confirmar, y
@@ -279,21 +282,44 @@ corregir la migración temprano si los datos reales la contradicen.
 Fixture con dos negocios A y B, cada uno con catálogo y cotizaciones, con `id` y números que **no
 coinciden** entre negocios.
 
+Las pruebas del ciclo 2 se separan en dos grupos porque **no cuentan igual como evidencia**:
+
+**A. Fallan por aislamiento** (evidencia fuerte: el rojo demuestra que hoy un negocio ve o usa
+datos de otro). Son las funciones que ya reciben `business_id` desde el ciclo 1 pero todavía no
+filtran al leer:
+
 | # | Prueba | Razón esperada del rojo |
 |---|---|---|
-| 1 | `list_products` de A no incluye productos de B | `AssertionError`: la lista trae los productos de B (la consulta no filtra) |
-| 2 | `get_product` de un producto de B desde A lanza `ProductNotFoundError` | `Failed: DID NOT RAISE` (`session.get` lo encuentra) |
-| 3 | `add_variant` sobre un producto de B desde A lanza `ProductNotFoundError` | `Failed: DID NOT RAISE` |
+| 3 | `add_variant` sobre un producto de B desde A lanza `ProductNotFoundError` | `Failed: DID NOT RAISE` (busca el producto con `session.get`, sin negocio) |
 | 4 | A puede crear «Torta de chocolate» aunque B la tenga activa | `DuplicateProductError` (la verificación previa busca el nombre en todos los negocios) |
-| 5 | `list_quotable_items` de A no trae ítems ni precios de B, aunque B tenga un producto con el mismo nombre y otro precio | `AssertionError`: aparecen los ítems de B |
-| 6 | `quote_message` desde A cotiza con los precios de A | `AssertionError`: la línea toma el ítem o el precio de B |
-| 7 | `list_quotes` de A solo trae las de A, en el orden de siempre | `AssertionError`: aparecen las de B |
-| 8 | `get_quote(n, business_id=A)` devuelve la n.º n **de A** aunque su `id` sea otro; la n.º n de B no se ve desde A | `AssertionError`: devuelve la cotización cuyo `id` es n, que es de B |
-| 9 | `add_line`, `update_line`, `remove_line` y `update_delivery` sobre una cotización de B desde A lanzan `QuoteNotFoundError` | `Failed: DID NOT RAISE` |
-| 10 | `add_line`/`update_line` de A con un ítem de B lanzan `ItemNotQuotableError` | `Failed: DID NOT RAISE` |
-| 11 | La siembra en A omite solo lo que ya existe **en A** | `AssertionError`: omite productos que solo existen en B |
+| 6 | `quote_message` desde A cotiza con los precios de A | `AssertionError`: la línea toma el ítem o el precio de B (lee todo el catálogo) |
+| 11 | La siembra en A omite solo lo que ya existe **en A** | `AssertionError`: omite productos que solo existen en B (lista todo el catálogo) |
 
-| 12 | **Concurrencia**: dos asignaciones de número simultáneas en el mismo negocio dan números distintos y consecutivos (PostgreSQL local; research R13) | `AssertionError: números repetidos: 1 y 1`, ejecutada contra una versión «leer y después escribir» de `next_quote_number` aplicada solo en el árbol de trabajo (ver abajo) |
+**B. Fallan por el parámetro que falta** (evidencia débil: el rojo solo demuestra que la firma
+todavía no acepta `business_id`; la aserción de aislamiento recién se ejerce en el verde). Son
+las funciones de lectura, que no podían recibir el parámetro en el ciclo 1 sin usarlo (ruff
+`ARG`):
+
+| # | Prueba | Razón esperada del rojo |
+|---|---|---|
+| 1 | `list_products` de A no incluye productos de B | `TypeError: list_products() got an unexpected keyword argument 'business_id'` |
+| 2 | `get_product` de un producto de B desde A lanza `ProductNotFoundError` | `TypeError` (igual que 1) |
+| 5 | `list_quotable_items` de A no trae ítems ni precios de B, aunque B tenga un producto con el mismo nombre y otro precio | `TypeError` |
+| 7 | `list_quotes` de A solo trae las de A, en el orden de siempre | `TypeError` |
+| 8 | `get_quote(n, business_id=A)` devuelve la n.º n **de A** aunque su `id` sea otro; la n.º n de B no se ve desde A | `TypeError` |
+| 9 | `add_line`, `update_line`, `remove_line` y `update_delivery` sobre una cotización de B desde A lanzan `QuoteNotFoundError` | `TypeError` |
+| 10 | `add_line`/`update_line` de A con un ítem de B lanzan `ItemNotQuotableError` | `TypeError` |
+
+Para compensar la evidencia débil del grupo B, en el verde se comprueba que cada una de esas
+pruebas **falla por aislamiento** si se quita el filtro por negocio de su consulta (mutación en
+el árbol de trabajo, sin commit, como la de la prueba 12), y el resultado se anota en el resumen
+del verde.
+
+**C. Concurrencia** (evidencia por mutación; ver el detalle más abajo):
+
+| # | Prueba | Razón esperada del rojo |
+|---|---|---|
+| 12 | Dos asignaciones de número simultáneas en el mismo negocio dan números distintos y consecutivos (PostgreSQL local; research R13) | `AssertionError: números repetidos: 1 y 1`, contra una versión «leer y después escribir» de `next_quote_number` aplicada solo en el árbol de trabajo |
 
 **Verde mínimo**: `business_id` en cada `where` de los repositorios, búsqueda de cotizaciones por
 `(business_id, number)` y sin `session.get`.
@@ -316,8 +342,22 @@ caso normal (research R4).
 - **Cómo se ve el rojo**: el verde del ciclo 1 ya trae la instrucción atómica, así que contra el
   código real la prueba pasa. Para demostrar que detecta la carrera, en la fase roja la ejecuto
   contra una versión «leer y después escribir» de `next_quote_number` aplicada **solo en el árbol
-  de trabajo**, te muestro el fallo y la descarto **sin commit**. El commit `test(PED-112)` lleva la
-  prueba; nunca la versión insegura.
+  de trabajo**, te muestro el fallo, la descarto con `git restore` y corro la suite completa para
+  confirmar que el árbol quedó limpio. El commit `test(PED-112)` lleva la prueba; nunca la
+  versión insegura.
+- **Por qué su rojo no está en ningún commit**: en TDD el rojo suele quedar en la historia porque
+  el commit `test(…)` se hace antes del código que lo pone en verde. Aquí ese orden no existe: la
+  regla «nunca leer y después escribir» (research R4) es una decisión de diseño tomada antes de
+  escribir código, y la instrucción atómica entra en el verde del ciclo 1, antes de que exista
+  esta prueba. Un rojo «natural» exigiría comprometer primero la versión insegura, es decir,
+  dejar en `main` (aunque sea en un commit intermedio) justo lo que el diseño prohíbe, y que
+  alguien podría recuperar con un `git revert` o un `cherry-pick`. Por eso la evidencia de que la
+  prueba detecta la carrera no es un commit rojo, sino una **mutación** registrada por escrito en
+  el docstring de la prueba (fecha, mutación aplicada y fallo obtenido) y en el resumen del PR.
+- **Evidencia escrita en el docstring**: «Sensibilidad verificada por mutación el <fecha de
+  T036>: con lectura seguida de escritura en `next_quote_number`, la prueba falla con
+  `AssertionError: números repetidos: 1 y 1`». Si la mutación se ejecuta hoy, la fecha es
+  2026-12-08; se escribe la fecha real de la ejecución, no la del plan.
 
 ### Ciclo 3 · Web y bot con el número por negocio (historia 2, escenarios 8 y 9; FR-005, FR-013)
 
@@ -360,4 +400,4 @@ del ciclo 1.
 | Principio VIII cumplido a medias en `main` entre PED-112 y PED-114 (hay `business_id`, no hay RLS) | La historia se entrega por subtareas; RLS exige PostgreSQL en las pruebas (PED-113) y la resolución de DA-1 (PED-114) | Esperar a tener todo para integrar: una rama larga con la migración más riesgosa del proyecto. Mientras haya **un solo negocio** no hay datos ajenos que filtrar, así que el estado intermedio no expone nada |
 | Llaves foráneas compuestas en lugar de simples | FR-003: la base impone la pertenencia cruzada (ADR 0005) | Verificarlo en el servicio: es la filosofía contraria al ADR |
 | Contador `last_quote_number` en `business` | FR-005 sin carreras ni huecos por errores (research R4) | `max + 1` con reintento: más código y una carrera que probar |
-| Una prueba contra PostgreSQL local en una rama cuyas pruebas son en SQLite (RD-2, principio II) | En SQLite la carrera de la numeración no se puede observar (research R13). El principio II admite PostgreSQL en pruebas de aislamiento entre negocios, y la numeración por negocio existe para no filtrar el volumen entre negocios. Es **una** prueba, local, sin red externa, y se omite sin `TEST_POSTGRES_URL` | Probarla en SQLite: falla por `database is locked` o pasa sin demostrar nada. Posponerla a PED-113: dejaría la regla de concurrencia sin prueba en la rama que la introduce |
+| Una prueba contra PostgreSQL local en una rama cuyas pruebas son en SQLite (RD-2) | En SQLite la carrera de la numeración no se puede observar (research R13). Desde la constitución 2.1.0 (enmienda del 2026-12-08, en esta rama) el principio II la permite expresamente: «el bloqueo de filas concurrente» es un comportamiento que SQLite no implementa. Ya no es una desviación del principio II, solo de RD-2 de la spec. Es **una** prueba, local, sin red externa, y se omite sin `TEST_POSTGRES_URL` | Probarla en SQLite: falla por `database is locked` o pasa sin demostrar nada. Posponerla a PED-113: dejaría la regla de concurrencia sin prueba en la rama que la introduce |
