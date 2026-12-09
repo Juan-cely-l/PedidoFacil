@@ -249,9 +249,16 @@ Las demás pruebas rojas del ciclo, en el orden en que se escriben:
 | 10 | La reversión con un negocio conserva todos los datos | Igual que 1 |
 | 11 | La reversión con dos negocios falla con «hay 2 negocios» y no cambia nada (FR-010) | Igual que 1 |
 | 12 | `tests/unit/test_business.py`: el puente devuelve el negocio que crea la migración | `NotImplementedError` del esqueleto `provisional_business_id()` (convención del proyecto: nunca `ImportError` en el rojo) |
-| 13 | Guarda: el literal del negocio 1 no aparece en `app/` fuera del puente y de la migración, y la web, el bot y la siembra importan el puente | `AssertionError` que lista las entradas que no importan el puente (la web, el bot y la siembra) |
+| 13 | Guarda: el negocio 1 no aparece como literal en `app/` fuera del puente; las entradas **se derivan del código** (toda función que llama a una función por negocio, de servicios o repositorios con parámetro `business_id`, debe recibir `business_id` o usar el puente), y `BusinessIdDep` se construye con el puente | `AssertionError: … 'app/dependencies.py: BusinessIdDep no se construye con el puente'`. La parte derivada **no tiene rojo natural**: el único esqueleto con `business_id` (`next_quote_number`) aún no tiene llamadas en `app/`; se verifica por mutación en el verde (ver «Pruebas sin rojo natural») |
 | 14 | Crear un producto o una variante con `business_id=2` los registra en el negocio 2 | `TypeError: create_product() got an unexpected keyword argument 'business_id'` |
-| 15 | Cotizar con `business_id=2` registra la cotización y sus líneas en el negocio 2, con el número siguiente **de ese negocio** (A recibe el 1 aunque B tenga 40) | `TypeError: quote_message() got an unexpected keyword argument 'business_id'` |
+| 14b | La llave de cada tabla a `business` es RESTRICT al borrar (parametrizada en las cuatro tablas), y borrar un negocio con datos falla (con las llaves activas) | `AssertionError: falta la tabla business` |
+| 15 | Cotizar con `business_id=2` registra la cotización y sus líneas en el negocio 2, con el número siguiente **de ese negocio** (A recibe el 1 aunque B tenga 40) | `TypeError: create_product() got an unexpected keyword argument 'business_id'`: la prueba arma primero el catálogo de cada negocio, y la llamada falla ahí, antes de llegar a `quote_message` |
+
+**Ayudante de pruebas que delega en producción**: `take_quote_number` (en `tests/doubles.py`),
+que numera las cotizaciones que las pruebas fabrican a mano, **llama a `next_quote_number`** en
+lugar de copiar su instrucción: con una copia, la suite seguiría verde si producción empezara a
+duplicar números. Una prueba de delegación lo exige; **no tiene rojo natural** (la delegación
+existe desde que se escribe el ayudante) y se verifica por mutación en el verde.
 
 **Pruebas existentes que se ajustan en este rojo** (fallan por las mismas razones, no se
 debilitan):
@@ -315,11 +322,19 @@ pruebas **falla por aislamiento** si se quita el filtro por negocio de su consul
 el árbol de trabajo, sin commit, como la de la prueba 12), y el resultado se anota en el resumen
 del verde.
 
-**C. Concurrencia** (evidencia por mutación; ver el detalle más abajo):
+**C. Numeración bajo concurrencia y ante fallos** (evidencia por mutación; ver el detalle más
+abajo):
 
 | # | Prueba | Razón esperada del rojo |
 |---|---|---|
 | 12 | Dos asignaciones de número simultáneas en el mismo negocio dan números distintos y consecutivos (PostgreSQL local; research R13) | `AssertionError: números repetidos: 1 y 1`, contra una versión «leer y después escribir» de `next_quote_number` aplicada solo en el árbol de trabajo |
+| 13 | Si la inserción de la cotización falla después de asignar el número, el contador del negocio **no** avanza | Sin rojo natural (el ciclo 1 ya asigna el número dentro de la transacción que guarda); por mutación: `next_quote_number` confirmando por su cuenta → `AssertionError` con el contador avanzado |
+
+La prueba 13 existe porque la 12 prueba que **la función de asignación es atómica**, no que **el
+servicio la llame dentro de la transacción que guarda la cotización**. La 13 cubre lo segundo, y
+sin concurrencia: en SQLite, provocando que el guardado falle (por ejemplo, una línea que rompe
+un `CHECK`) y leyendo `last_quote_number` después. La 12 se queda: la atomicidad sigue haciendo
+falta.
 
 **Verde mínimo**: `business_id` en cada `where` de los repositorios, búsqueda de cotizaciones por
 `(business_id, number)` y sin `session.get`.
@@ -355,7 +370,7 @@ caso normal (research R4).
   prueba detecta la carrera no es un commit rojo, sino una **mutación** registrada por escrito en
   el docstring de la prueba (fecha, mutación aplicada y fallo obtenido) y en el resumen del PR.
 - **Evidencia escrita en el docstring**: «Sensibilidad verificada por mutación el <fecha de
-  T036>: con lectura seguida de escritura en `next_quote_number`, la prueba falla con
+  T039>: con lectura seguida de escritura en `next_quote_number`, la prueba falla con
   `AssertionError: números repetidos: 1 y 1`». Si la mutación se ejecuta hoy, la fecha es
   2026-12-08; se escribe la fecha real de la ejecución, no la del plan.
 
@@ -373,6 +388,23 @@ Pruebas de integración con el negocio 1 (el del puente) y un negocio 2 que ocup
 | 5 | El aviso al dueño por Telegram dice «Cotización n.º 1» y enlaza `/cotizaciones/1` | `AssertionError`: `owner_notice` usa `quote.id` |
 
 **Verde mínimo**: plantillas y `owner_notice` con `quote.number`.
+
+### Pruebas sin rojo natural: verificación por mutación en el verde
+
+Regla: **una prueba cuyo rojo nunca se vio es una prueba sin verificar**, por bien escrita que
+esté. Para cada prueba que pasa desde que se escribe, en el verde (después del commit `feat`,
+para que `git restore` vuelva al verde confirmado) se rompe a propósito lo que debe detectar, se
+confirma que falla y con qué mensaje, se restaura con `git restore` sin commit, se corre la
+suite completa para comprobar que el árbol quedó limpio, y se deja la evidencia **en el
+docstring de la prueba**, con la fecha y el fallo exacto.
+
+| Prueba | Mutación | Ciclo |
+|---|---|---|
+| Delegación de `take_quote_number` | El ayudante con su propia copia de la instrucción `UPDATE … RETURNING` | 1 |
+| Parte derivada de la guarda (`test_solo_el_puente_conoce_el_negocio_1`) | Una función en `app/` que llama a una función por negocio sin recibir `business_id` ni usar el puente | 1 |
+| Concurrencia (`test_dos_asignaciones_simultaneas…`) | `next_quote_number` como «leer y después escribir» | 2 |
+| El contador no avanza si guardar falla | `next_quote_number` confirmando por su cuenta | 2 |
+| Grupo B del ciclo 2 | Quitar el filtro por negocio de cada consulta | 2 |
 
 ### Después de los tres ciclos
 

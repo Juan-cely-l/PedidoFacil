@@ -95,8 +95,8 @@ usa ni modifica datos de B.
 
 1. **Dado** los negocios A y B con productos, **cuando** A lista su catálogo (activos o con
    inactivos), **entonces** ve solo sus productos y variantes.
-2. **Dado** un producto de B, **cuando** A lo pide por su identificador, le agrega una variante o
-   lo edita, **entonces** el resultado es el mismo que si el producto no existiera: «no
+2. **Dado** un producto de B, **cuando** A lo pide por su identificador o le agrega una
+   variante, **entonces** el resultado es el mismo que si el producto no existiera: «no
    encontrado», sin revelar que existe en otro negocio.
 3. **Dado** que B ya tiene un producto activo «Torta de chocolate», **cuando** A crea un producto
    con ese mismo nombre, **entonces** se crea sin error; los nombres solo se repiten dentro de un
@@ -185,8 +185,10 @@ se conecta a un PostgreSQL efímero y falla la integración si el aislamiento fa
   que existe.
 - **Numeración de cotizaciones**: cada negocio numera sus cotizaciones desde 1 sin saltos
   ajenos (FR-005); la primera cotización de un negocio nuevo es la número 1 aunque otro negocio
-  lleve cientos. Dos cotizaciones creadas a la vez en el mismo negocio no pueden quedar con el
-  mismo número.
+  lleve cientos. Dos asignaciones de número simultáneas en el mismo negocio no pueden dar el
+  mismo número (la propiedad se prueba sobre la asignación del número, no sobre la creación
+  completa de la cotización), y si guardar la cotización falla después de asignar el número, el
+  contador del negocio no avanza.
 - **Reversión con varios negocios**: se niega con un mensaje explícito (FR-010).
 - **Base vacía**: la migración funciona igual sobre una base sin productos ni cotizaciones.
 - **Fallo a mitad de la migración**: no debe quedar la base a medias; o se aplica entera o no se
@@ -238,8 +240,8 @@ se conecta a un PostgreSQL efímero y falla la integración si el aislamiento fa
 
 **Operaciones por negocio (PED-112)**
 
-- **FR-011**: Toda operación de catálogo (crear, listar, obtener, editar, desactivar productos;
-  agregar y editar variantes; listar ítems cotizables) DEBE recibir explícitamente el negocio
+- **FR-011**: Toda operación de catálogo que existe hoy (crear, listar y obtener productos;
+  agregar variantes; listar ítems cotizables) DEBE recibir explícitamente el negocio
   sobre el que actúa y limitarse a él.
 - **FR-012**: Toda operación de cotización (cotizar un mensaje, listar, obtener, agregar, cambiar
   y quitar líneas, corregir la entrega) DEBE recibir explícitamente el negocio y limitarse a él.
@@ -272,7 +274,9 @@ se conecta a un PostgreSQL efímero y falla la integración si el aislamiento fa
   datos de Neon: (1) crear la tabla de negocios; (2) insertar el negocio actual; (3) agregar la
   columna de negocio como opcional; (4) rellenarla con el negocio actual; (5) recién entonces
   volverla obligatoria y agregar su llave foránea.
-- **RD-2**: Las pruebas de PED-112 corren en SQLite, como siempre. PED-112 NO agrega políticas de
+- **RD-2**: Las pruebas de PED-112 corren en SQLite, como siempre, salvo la prueba de
+  concurrencia de la numeración, que corre contra PostgreSQL local porque SQLite no implementa el
+  bloqueo de filas concurrente (principio II, constitución 2.1.0). PED-112 NO agrega políticas de
   Row-Level Security, ni PostgreSQL en la integración continua, ni cambios al login.
 - **RD-3**: PED-112 no agrega dependencias.
 
@@ -301,7 +305,7 @@ se conecta a un PostgreSQL efímero y falla la integración si el aislamiento fa
 - **Cotización** y **Línea de cotización**: como hoy, ahora con negocio dueño; la línea comparte
   el negocio de su cotización y solo se refiere a ítems de ese negocio. La cotización tiene,
   además de su identificador interno, un número consecutivo dentro de su negocio, que es el que
-  ven el dueño y el cliente.
+  ve el dueño (en la web y en el aviso por Telegram).
 
 ## Criterios de éxito *(obligatorio)*
 

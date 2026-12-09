@@ -13,7 +13,8 @@ Modelo `Business` en `app/models/business.py`.
 | `name` | texto ≤ 100 | no | Nombre del negocio. El 1 se llama «Negocio principal» (provisional: se cambiará cuando exista el alta de negocios) |
 | `last_quote_number` | entero | no | Último número de cotización asignado; empieza en 0. `CHECK (last_quote_number >= 0)` (`ck_business_last_quote_number`) |
 
-Sin borrado: ninguna ruta borra negocios, y todas las llaves que lo refieren son `RESTRICT`.
+Sin borrado: ninguna ruta borra negocios, y las cuatro llaves que lo refieren (`fk_product_business`, `fk_variant_business`, `fk_quote_business`, `fk_quote_line_business`) son `RESTRICT` al borrar.
+Motivo: eliminar los datos de un negocio debe ser una operación deliberada, no el efecto colateral de borrar una fila de `business`. Con `CASCADE`, un `DELETE` equivocado se llevaría el catálogo y las cotizaciones de un negocio entero sin aviso; con `RESTRICT`, la base lo rechaza mientras queden datos.
 
 ## Columnas nuevas en las tablas existentes
 
