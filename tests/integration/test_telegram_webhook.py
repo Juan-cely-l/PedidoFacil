@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 
 from app.config import Settings
 from app.dependencies import get_quote_extractor
@@ -26,6 +26,7 @@ from tests.doubles import (
     EMPTY_EXTRACTION,
     ReferenceCatalog,
     ScriptedModel,
+    create_test_schema,
     extraction_model,
     failing_model,
     line_payload,
@@ -79,7 +80,7 @@ def _app(settings: Settings, bot_api: BotApi, model: ScriptedModel) -> FastAPI:
     from app.main import create_app  # noqa: PLC0415  (app.main crea la app al importarse)
 
     application = create_app(settings)
-    SQLModel.metadata.create_all(application.state.engine)
+    create_test_schema(application.state.engine)
     bot = TelegramBot(TOKEN, transport=httpx2.MockTransport(bot_api.handle))
     application.dependency_overrides[get_telegram_bot] = lambda: bot
     agent = quote_agent(model)
@@ -401,8 +402,10 @@ def test_si_nada_se_reconoce_un_catalogo_largo_llega_partido_en_varios_mensajes(
     assert isinstance(app, FastAPI)
     with Session(app.state.engine) as session:
         for n in range(1, 151):
-            catalog.create_product(
-                session, ProductInput(name=f"Producto de prueba número {n:03d}", price=1000)
+            catalog.create_product(  # type: ignore[call-arg]
+                session,
+                ProductInput(name=f"Producto de prueba número {n:03d}", price=1000),
+                business_id=1,
             )
     _use(telegram, _model(line_payload(None, None, 1, "unas empanadas")))
 

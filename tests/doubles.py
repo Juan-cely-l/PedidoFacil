@@ -21,11 +21,14 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session
+from sqlmodel import Session, SQLModel
 from starlette.responses import RedirectResponse, Response
 
+from app.models.business import Business
 from app.models.catalog import ProductInput, VariantInput, VariantKind
+from app.repositories import quotes as quotes_repository
 from app.services import catalog
 from app.services.identity import LoginFailed, VerifiedIdentity
 from app.services.quote_ai import QuoteExtraction
@@ -225,6 +228,41 @@ def line_payload(
     }
 
 
+# PED-112: negocios en las pruebas (tasks.md, convenciones).
+MAIN_BUSINESS_ID = 1
+MAIN_BUSINESS_NAME = "Negocio principal"
+
+
+def create_test_schema(engine: Engine) -> None:
+    """Tablas de los modelos más el negocio 1, como los deja la migración en una base nueva.
+
+    `create_all` solo se usa en las pruebas; en la app las tablas las crea Alembic.
+    """
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Business(id=MAIN_BUSINESS_ID, name=MAIN_BUSINESS_NAME, last_quote_number=0))
+        session.commit()
+
+
+def add_business(session: Session, name: str, *, last_quote_number: int = 0) -> int:
+    """Crea un negocio de prueba y devuelve su id."""
+    business = Business(name=name, last_quote_number=last_quote_number)
+    session.add(business)
+    session.commit()
+    session.refresh(business)
+    return _id(business.id)
+
+
+def take_quote_number(session: Session, business_id: int = MAIN_BUSINESS_ID) -> int:
+    """Número para una cotización fabricada a mano en una prueba, sin pasar por el servicio.
+
+    Llama a la función de producción que asigna el número (`next_quote_number`) en lugar de
+    copiar su instrucción: con una copia de la lógica, la suite seguiría verde si producción
+    empezara a duplicar números. No confirma; confirma quien guarda la cotización.
+    """
+    return quotes_repository.next_quote_number(session, business_id=business_id)
+
+
 @dataclass(frozen=True)
 class ReferenceCatalog:
     """Ids del catálogo de referencia de las pruebas de cotización (tasks.md, convenciones)."""
@@ -235,18 +273,30 @@ class ReferenceCatalog:
     cafe_id: int
 
 
-def seed_reference_catalog(session: Session) -> ReferenceCatalog:
+def seed_reference_catalog(session: Session, *, business_id: int = 1) -> ReferenceCatalog:
     """Crea «Torta de chocolate» (Mediana 45.000, Grande 60.000) y «Café» (3.500)."""
-    torta = catalog.create_product(session, ProductInput(name="Torta de chocolate", price=45000))
+    torta = catalog.create_product(
+        session,
+        ProductInput(name="Torta de chocolate", price=45000),
+        business_id=business_id,  # type: ignore[call-arg]
+    )
     mediana = catalog.add_variant(
-        session, _id(torta.id), VariantInput(kind=VariantKind.TAMANO, value="Mediana")
+        session,
+        _id(torta.id),
+        VariantInput(kind=VariantKind.TAMANO, value="Mediana"),
+        business_id=business_id,  # type: ignore[call-arg]
     )
     grande = catalog.add_variant(
         session,
         _id(torta.id),
         VariantInput(kind=VariantKind.TAMANO, value="Grande", price=60000),
+        business_id=business_id,  # type: ignore[call-arg]
     )
-    cafe = catalog.create_product(session, ProductInput(name="Café", price=3500))
+    cafe = catalog.create_product(
+        session,
+        ProductInput(name="Café", price=3500),
+        business_id=business_id,  # type: ignore[call-arg]
+    )
     return ReferenceCatalog(
         torta_id=_id(torta.id),
         mediana_id=_id(mediana.id),

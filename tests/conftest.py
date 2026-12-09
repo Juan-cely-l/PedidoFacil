@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from pydantic_ai import models as ai_models
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session
 
 import app.models  # noqa: F401  (registra las tablas en SQLModel.metadata)
 
@@ -22,7 +22,7 @@ import app.models  # noqa: F401  (registra las tablas en SQLModel.metadata)
 from app.config import Settings
 from app.db import build_engine
 from app.services.identity import get_identity_provider
-from tests.doubles import FakeIdentityProvider, log_in
+from tests.doubles import FakeIdentityProvider, create_test_schema, log_in
 
 os.environ["ENVIRONMENT"] = "test"
 
@@ -77,12 +77,12 @@ def test_settings() -> Settings:
 
 @pytest.fixture
 def session() -> Iterator[Session]:
-    """Sesión sobre SQLite en memoria con todas las tablas.
+    """Sesión sobre SQLite en memoria con todas las tablas y el negocio 1 (PED-112).
 
     `create_all` solo se usa en las pruebas; en la app las tablas las crea Alembic.
     """
     engine = build_engine("sqlite://")
-    SQLModel.metadata.create_all(engine)
+    create_test_schema(engine)
     with Session(engine) as db_session:
         yield db_session
     engine.dispose()
@@ -107,11 +107,11 @@ def identity_provider() -> FakeIdentityProvider:
 
 @pytest.fixture
 def auth_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -> FastAPI:
-    """App de pruebas con tablas creadas y el proveedor de identidad simulado (sin Google)."""
+    """App de pruebas con tablas, el negocio 1 y el proveedor de identidad simulado (sin Google)."""
     from app.main import create_app  # noqa: PLC0415  (app.main crea la app al importarse)
 
     application = create_app(test_settings)
-    SQLModel.metadata.create_all(application.state.engine)
+    create_test_schema(application.state.engine)
     application.dependency_overrides[get_identity_provider] = lambda: identity_provider
     return application
 

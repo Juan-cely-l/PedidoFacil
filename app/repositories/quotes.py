@@ -13,6 +13,11 @@ def save_quote(session: Session, quote: Quote) -> Quote:
     return quote
 
 
+def next_quote_number(session: Session, *, business_id: int) -> int:
+    """Siguiente número de cotización del negocio (PED-112, research R4). Esqueleto del rojo."""
+    raise NotImplementedError
+
+
 def get_quote(session: Session, quote_id: int) -> Quote | None:
     """Busca una cotización por id; sus líneas se cargan en orden de posición."""
     return session.get(Quote, quote_id)

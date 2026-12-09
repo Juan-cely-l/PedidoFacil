@@ -20,6 +20,7 @@ from app.models.catalog import Product
 from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReason
 from tests.doubles import (
     EMPTY_EXTRACTION,
+    MAIN_BUSINESS_ID,
     ReferenceCatalog,
     ScriptedModel,
     extraction_model,
@@ -29,6 +30,7 @@ from tests.doubles import (
     quote_agent,
     seed_reference_catalog,
     slow_model,
+    take_quote_number,
 )
 
 QUOTE_URL = re.compile(r"/cotizaciones/(\d+)$")
@@ -261,7 +263,7 @@ REASONS = {
 
 def _line(**fields: Any) -> QuoteLine:
     # `quote_id` lo pone la relación al guardar, como en el servicio.
-    return QuoteLine(**fields)
+    return QuoteLine(business_id=MAIN_BUSINESS_ID, **fields)  # type: ignore[call-arg]
 
 
 def _ready_line(ref: ReferenceCatalog) -> QuoteLine:
@@ -298,7 +300,9 @@ def _pending_lines(ref: ReferenceCatalog) -> list[QuoteLine]:
 
 def _save_quote(app: FastAPI, *lines: QuoteLine, **fields: Any) -> int:
     with Session(app.state.engine) as session:
-        quote = Quote(
+        quote = Quote(  # type: ignore[call-arg]
+            business_id=MAIN_BUSINESS_ID,
+            number=take_quote_number(session),
             customer_message="mensaje del cliente",
             created_at=datetime.datetime.now(datetime.UTC),
             ai_outcome=AiOutcome.OK,

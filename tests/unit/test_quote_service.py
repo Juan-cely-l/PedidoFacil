@@ -33,6 +33,7 @@ from app.models.quote import (
     QuoteStatus,
     ReviewReason,
 )
+from app.repositories import quotes as quotes_repository
 from app.services import quotes
 from app.services.quote_ai import QuoteExtraction
 from tests.banco_mensajes import MENSAJES
@@ -40,6 +41,7 @@ from tests.doubles import (
     EMPTY_EXTRACTION,
     ReferenceCatalog,
     ScriptedModel,
+    add_business,
     extraction_model,
     failing_model,
     line_payload,
@@ -47,6 +49,7 @@ from tests.doubles import (
     raising_model,
     seed_reference_catalog,
     slow_model,
+    take_quote_number,
 )
 
 TODAY = datetime.date(2026, 11, 18)  # miércoles
@@ -64,15 +67,17 @@ def _quote(
     model: ScriptedModel,
     *,
     now: datetime.datetime = NOW,
+    business_id: int = 1,
 ) -> Quote:
     return asyncio.run(
-        quotes.quote_message(
+        quotes.quote_message(  # type: ignore[call-arg]
             session,
             message,
             extractor=quote_agent(model),
             timeout_seconds=10,
             today=TODAY,
             now=now,
+            business_id=business_id,
         )
     )
 
@@ -475,13 +480,14 @@ def _cotizar(
     session: Session, extractor: Agent[None, QuoteExtraction] | None, timeout: float = 10
 ) -> Quote:
     return asyncio.run(
-        quotes.quote_message(
+        quotes.quote_message(  # type: ignore[call-arg]
             session,
             MESSAGE,
             extractor=extractor,
             timeout_seconds=timeout,
             today=TODAY,
             now=NOW,
+            business_id=1,
         )
     )
 
@@ -1009,3 +1015,48 @@ def test_la_entrega_rechaza_datos_invalidos(fields: dict[str, str]) -> None:
 
 def test_la_entrega_acepta_la_direccion_de_200_caracteres() -> None:
     assert DeliveryInput(address="x" * 200).address == "x" * 200
+
+
+# PED-112: la cotización queda en su negocio, con el número siguiente de ese negocio (FR-005).
+
+
+def test_la_cotizacion_queda_en_su_negocio_con_el_numero_siguiente_de_ese_negocio(
+    session: Session,
+) -> None:
+    business_a = add_business(session, "Negocio A")
+    business_b = add_business(session, "Negocio B", last_quote_number=40)
+    catalog_a = seed_reference_catalog(session, business_id=business_a)
+    catalog_b = seed_reference_catalog(session, business_id=business_b)
+
+    def coffee(catalog: ReferenceCatalog) -> ScriptedModel:
+        return _model(line_payload(catalog.cafe_id, None, 1, "un cafe"))
+
+    first_a = _quote(session, "un cafe", coffee(catalog_a), business_id=business_a)
+    first_b = _quote(session, "un cafe", coffee(catalog_b), business_id=business_b)
+    second_a = _quote(session, "un cafe", coffee(catalog_a), business_id=business_a)
+
+    assert first_a.business_id == business_a  # type: ignore[attr-defined]
+    assert [line.business_id for line in first_a.lines] == [business_a]  # type: ignore[attr-defined]
+    # A empieza en 1 aunque B lleve 40: ningún negocio ve el volumen de otro en su numeración.
+    assert (first_a.number, first_b.number, second_a.number) == (1, 41, 2)  # type: ignore[attr-defined]
+
+
+def test_take_quote_number_delega_en_la_funcion_de_produccion(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El ayudante que numera las cotizaciones fabricadas a mano llama a producción.
+
+    Si el ayudante tuviera su propia copia de la instrucción, la suite seguiría verde aunque
+    producción empezara a duplicar números. Sin rojo natural: se verifica por mutación en el
+    verde (plan.md, «Pruebas sin rojo natural»).
+    """
+    calls: list[int] = []
+
+    def fake_next_quote_number(_session: Session, *, business_id: int) -> int:
+        calls.append(business_id)
+        return 987
+
+    monkeypatch.setattr(quotes_repository, "next_quote_number", fake_next_quote_number)
+
+    assert take_quote_number(session, 3) == 987
+    assert calls == [3]

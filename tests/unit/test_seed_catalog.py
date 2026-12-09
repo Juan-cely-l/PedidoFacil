@@ -2,7 +2,7 @@
 
 import pytest
 from sqlalchemy import Engine
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 
 from app.db import build_engine
 from app.models.catalog import Product, ProductInput, ProductVariant, VariantInput, VariantKind
@@ -12,6 +12,7 @@ from app.services.seed_catalog import (
     run_seed,
     seed_catalog,
 )
+from tests.doubles import create_test_schema
 
 # Lo que se puede cotizar tras sembrar sobre una base vacía: etiqueta y precio en pesos.
 EXPECTED_ITEMS = {
@@ -52,7 +53,7 @@ def _rows(session: Session) -> tuple[int, int]:
 
 
 def test_sobre_una_base_vacia_carga_el_catalogo_de_demostracion(session: Session) -> None:
-    summary = seed_catalog(session)
+    summary = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     assert _quotable(session) == EXPECTED_ITEMS
     assert summary == SeedSummary(
@@ -64,10 +65,10 @@ def test_sobre_una_base_vacia_carga_el_catalogo_de_demostracion(session: Session
 
 
 def test_sembrar_dos_veces_deja_lo_mismo_que_sembrar_una(session: Session) -> None:
-    seed_catalog(session)
+    seed_catalog(session, business_id=1)  # type: ignore[call-arg]
     after_first = (_quotable(session), _rows(session))
 
-    second = seed_catalog(session)
+    second = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     assert (_quotable(session), _rows(session)) == after_first
     assert _rows(session) == (DEMO_PRODUCTS, DEMO_VARIANTS)
@@ -82,12 +83,16 @@ def test_sembrar_dos_veces_deja_lo_mismo_que_sembrar_una(session: Session) -> No
 def test_respeta_lo_ya_cargado_y_solo_agrega_lo_que_falta(session: Session) -> None:
     # El dueño ya tiene el alfajor a otro precio y la torta con una sola variante; el nombre
     # se compara como en el resto del catálogo, sin mayúsculas ni tildes.
-    create_product(session, ProductInput(name="alfajor", price=3_000))
-    torta = create_product(session, ProductInput(name="TORTA DE CHOCOLATE", price=38_000))
+    create_product(session, ProductInput(name="alfajor", price=3_000), business_id=1)  # type: ignore[call-arg]
+    torta = create_product(  # type: ignore[call-arg]
+        session, ProductInput(name="TORTA DE CHOCOLATE", price=38_000), business_id=1
+    )
     assert torta.id is not None
-    add_variant(session, torta.id, VariantInput(kind=VariantKind.TAMANO, value="pequeña"))
+    add_variant(  # type: ignore[call-arg]
+        session, torta.id, VariantInput(kind=VariantKind.TAMANO, value="pequeña"), business_id=1
+    )
 
-    summary = seed_catalog(session)
+    summary = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     items = _quotable(session)
     assert ("alfajor", 3_000) in items
@@ -108,9 +113,9 @@ def test_respeta_lo_ya_cargado_y_solo_agrega_lo_que_falta(session: Session) -> N
 
 def test_un_producto_existente_sin_variantes_queda_intacto(session: Session) -> None:
     # Darle variantes cambiaría cómo se cotiza (R10): se omite entero, con sus variantes.
-    empanada = create_product(session, ProductInput(name="Empanada", price=2_400))
+    empanada = create_product(session, ProductInput(name="Empanada", price=2_400), business_id=1)  # type: ignore[call-arg]
 
-    summary = seed_catalog(session)
+    summary = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     session.refresh(empanada)
     assert empanada.price == 2_400
@@ -127,12 +132,12 @@ def test_un_producto_existente_sin_variantes_queda_intacto(session: Session) -> 
 
 
 def test_no_reactiva_ni_duplica_un_producto_desactivado(session: Session) -> None:
-    bunuelo = create_product(session, ProductInput(name="Buñuelo", price=1_800))
+    bunuelo = create_product(session, ProductInput(name="Buñuelo", price=1_800), business_id=1)  # type: ignore[call-arg]
     bunuelo.is_active = False
     session.add(bunuelo)
     session.commit()
 
-    summary = seed_catalog(session)
+    summary = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     session.refresh(bunuelo)
     assert bunuelo.is_active is False
@@ -142,15 +147,19 @@ def test_no_reactiva_ni_duplica_un_producto_desactivado(session: Session) -> Non
 
 
 def test_no_reactiva_ni_duplica_una_variante_desactivada(session: Session) -> None:
-    empanada = create_product(session, ProductInput(name="Empanada", price=2_500))
+    empanada = create_product(session, ProductInput(name="Empanada", price=2_500), business_id=1)  # type: ignore[call-arg]
     assert empanada.id is not None
-    add_variant(session, empanada.id, VariantInput(kind=VariantKind.SABOR, value="Carne"))
-    queso = add_variant(session, empanada.id, VariantInput(kind=VariantKind.SABOR, value="Queso"))
+    add_variant(  # type: ignore[call-arg]
+        session, empanada.id, VariantInput(kind=VariantKind.SABOR, value="Carne"), business_id=1
+    )
+    queso = add_variant(  # type: ignore[call-arg]
+        session, empanada.id, VariantInput(kind=VariantKind.SABOR, value="Queso"), business_id=1
+    )
     queso.is_active = False
     session.add(queso)
     session.commit()
 
-    summary = seed_catalog(session)
+    summary = seed_catalog(session, business_id=1)  # type: ignore[call-arg]
 
     session.refresh(queso)
     assert queso.is_active is False
@@ -164,7 +173,7 @@ def test_no_reactiva_ni_duplica_una_variante_desactivada(session: Session) -> No
 @pytest.fixture
 def engine() -> Engine:
     seed_engine = build_engine("sqlite://")
-    SQLModel.metadata.create_all(seed_engine)
+    create_test_schema(seed_engine)
     return seed_engine
 
 
