@@ -193,7 +193,8 @@ El paso a paso con las consultas y los resultados esperados está en
    te pido permiso**, porque es una acción sobre un servicio externo; lo mismo para borrarla.
 2. **Foto de antes**: conteo por tabla, `max(quote.id)`, una huella `md5` del contenido de cada
    tabla y los nombres reales de las llaves foráneas sin nombre (research R3). Si esos nombres no
-   coinciden con los supuestos, la migración se ajusta **antes** del commit verde.
+   coinciden con los supuestos, la migración se corrige **después** del commit verde (T025), en
+   un commit `fix(PED-112): …` con la suite en verde (T027 y T030).
 3. **Aplicar**: `ENVIRONMENT=local DATABASE_URL='<rama>' uv run alembic upgrade head`. La cadena
    solo vive en esa línea; nunca en `.env` ni en un archivo.
 4. **Foto de después**: conteos y huellas idénticos; 0 filas con `business_id` distinto de 1; 0
@@ -416,7 +417,7 @@ del ciclo 1.
 
 | Riesgo | Mitigación |
 |---|---|
-| El nombre real de las llaves sin nombre en Neon no es el esperado | Se lee en la rama de verificación antes del commit verde; si difiere, la migración lo busca por inspección (research R3) |
+| El nombre real de las llaves sin nombre en Neon no es el esperado | Se lee en la rama de verificación después del commit verde (T027); si difiere, se corrige en un `fix(PED-112): …` (T030). La migración ya lo busca por inspección (research R3) |
 | Relaciones de SQLAlchemy con llaves compuestas emiten advertencias de columnas superpuestas (`business_id` compartido) | `foreign_keys`/`overlaps` explícitos en la fase verde; `test_migraciones_coinciden_con_los_modelos` y la suite lo detectan |
 | SQLite no aplica llaves foráneas por omisión: una prueba de rechazo podría pasar por accidente | Pragma activado en su fixture y prueba de cordura (research R2) |
 | La recreación de tablas en SQLite con llaves activas dispararía el `CASCADE` | El pragma se activa **después** de migrar y nunca en `build_engine` (research R2) |
