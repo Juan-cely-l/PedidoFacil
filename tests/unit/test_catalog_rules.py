@@ -259,11 +259,13 @@ def test_variant_kind_tiene_etiqueta_en_espanol(kind: VariantKind, label: str) -
 
 
 def _coffee(price: int = 18000) -> Product:
-    return Product(id=1, name="Café", name_key="cafe", price=price)
+    return Product(id=1, business_id=1, name="Café", name_key="cafe", price=price)
 
 
 def _variant(price: int | None) -> ProductVariant:
-    return ProductVariant(product_id=1, kind="peso", value="500 g", value_key="500 g", price=price)
+    return ProductVariant(
+        business_id=1, product_id=1, kind="peso", value="500 g", value_key="500 g", price=price
+    )
 
 
 def test_precio_efectivo_sin_precio_propio_es_el_del_producto() -> None:

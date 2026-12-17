@@ -19,9 +19,15 @@ def list_products(session: Session, *, include_inactive: bool) -> list[Product]:
     return list(session.exec(statement).all())
 
 
-def find_active_product_by_key(session: Session, name_key: str) -> Product | None:
-    """Producto activo con esa clave de nombre."""
-    statement = select(Product).where(col(Product.name_key) == name_key, col(Product.is_active))
+def find_active_product_by_key(
+    session: Session, name_key: str, *, business_id: int
+) -> Product | None:
+    """Producto activo del negocio con esa clave de nombre."""
+    statement = select(Product).where(
+        col(Product.business_id) == business_id,
+        col(Product.name_key) == name_key,
+        col(Product.is_active),
+    )
     return session.exec(statement).first()
 
 

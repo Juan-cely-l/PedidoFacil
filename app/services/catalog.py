@@ -30,16 +30,17 @@ class DuplicateVariantError(Exception):
     """El producto ya tiene una variante activa con ese tipo y valor."""
 
 
-def create_product(session: Session, data: ProductInput) -> Product:
-    """Crea un producto activo, si no hay otro activo con el mismo nombre."""
+def create_product(session: Session, data: ProductInput, *, business_id: int) -> Product:
+    """Crea un producto activo del negocio, si no hay otro activo con el mismo nombre."""
     product = Product(
+        business_id=business_id,
         name=data.name,
         name_key=normalize_key(data.name),
         description=data.description,
         price=data.price,
         tracks_inventory=data.tracks_inventory,
     )
-    _ensure_unique_name(session, product.name_key)
+    _ensure_unique_name(session, product.name_key, business_id=business_id)
     return _save(session, product, DuplicateProductError(product.name_key))
 
 
@@ -56,10 +57,17 @@ def get_product(session: Session, product_id: int) -> Product:
     return product
 
 
-def add_variant(session: Session, product_id: int, data: VariantInput) -> ProductVariant:
-    """Agrega una variante activa al producto, si no tiene otra activa igual."""
+def add_variant(
+    session: Session, product_id: int, data: VariantInput, *, business_id: int
+) -> ProductVariant:
+    """Agrega una variante activa al producto, si no tiene otra activa igual.
+
+    La variante es del negocio indicado; que sea el de su producto lo impone la base con la
+    llave compuesta `fk_variant_product_business` (FR-003).
+    """
     get_product(session, product_id)
     variant = ProductVariant(
+        business_id=business_id,
         product_id=product_id,
         kind=data.kind.value,
         value=data.value,
@@ -107,9 +115,9 @@ def list_quotable_items(session: Session) -> list[QuotableItem]:
     return sorted(items, key=lambda item: normalize_key(item.label))
 
 
-def _ensure_unique_name(session: Session, name_key: str) -> None:
+def _ensure_unique_name(session: Session, name_key: str, *, business_id: int) -> None:
     """Verificación previa, para dar un mensaje claro antes de tocar la base."""
-    if repository.find_active_product_by_key(session, name_key):
+    if repository.find_active_product_by_key(session, name_key, business_id=business_id):
         raise DuplicateProductError(name_key)
 
 

@@ -402,7 +402,7 @@ def test_si_nada_se_reconoce_un_catalogo_largo_llega_partido_en_varios_mensajes(
     assert isinstance(app, FastAPI)
     with Session(app.state.engine) as session:
         for n in range(1, 151):
-            catalog.create_product(  # type: ignore[call-arg]
+            catalog.create_product(
                 session,
                 ProductInput(name=f"Producto de prueba número {n:03d}", price=1000),
                 business_id=1,

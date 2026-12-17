@@ -278,24 +278,24 @@ def seed_reference_catalog(session: Session, *, business_id: int = 1) -> Referen
     torta = catalog.create_product(
         session,
         ProductInput(name="Torta de chocolate", price=45000),
-        business_id=business_id,  # type: ignore[call-arg]
+        business_id=business_id,
     )
     mediana = catalog.add_variant(
         session,
         _id(torta.id),
         VariantInput(kind=VariantKind.TAMANO, value="Mediana"),
-        business_id=business_id,  # type: ignore[call-arg]
+        business_id=business_id,
     )
     grande = catalog.add_variant(
         session,
         _id(torta.id),
         VariantInput(kind=VariantKind.TAMANO, value="Grande", price=60000),
-        business_id=business_id,  # type: ignore[call-arg]
+        business_id=business_id,
     )
     cafe = catalog.create_product(
         session,
         ProductInput(name="Café", price=3500),
-        business_id=business_id,  # type: ignore[call-arg]
+        business_id=business_id,
     )
     return ReferenceCatalog(
         torta_id=_id(torta.id),

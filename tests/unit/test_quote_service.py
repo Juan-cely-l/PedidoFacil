@@ -70,7 +70,7 @@ def _quote(
     business_id: int = 1,
 ) -> Quote:
     return asyncio.run(
-        quotes.quote_message(  # type: ignore[call-arg]
+        quotes.quote_message(
             session,
             message,
             extractor=quote_agent(model),
@@ -480,7 +480,7 @@ def _cotizar(
     session: Session, extractor: Agent[None, QuoteExtraction] | None, timeout: float = 10
 ) -> Quote:
     return asyncio.run(
-        quotes.quote_message(  # type: ignore[call-arg]
+        quotes.quote_message(
             session,
             MESSAGE,
             extractor=extractor,
@@ -1035,10 +1035,10 @@ def test_la_cotizacion_queda_en_su_negocio_con_el_numero_siguiente_de_ese_negoci
     first_b = _quote(session, "un cafe", coffee(catalog_b), business_id=business_b)
     second_a = _quote(session, "un cafe", coffee(catalog_a), business_id=business_a)
 
-    assert first_a.business_id == business_a  # type: ignore[attr-defined]
-    assert [line.business_id for line in first_a.lines] == [business_a]  # type: ignore[attr-defined]
+    assert first_a.business_id == business_a
+    assert [line.business_id for line in first_a.lines] == [business_a]
     # A empieza en 1 aunque B lleve 40: ningún negocio ve el volumen de otro en su numeración.
-    assert (first_a.number, first_b.number, second_a.number) == (1, 41, 2)  # type: ignore[attr-defined]
+    assert (first_a.number, first_b.number, second_a.number) == (1, 41, 2)
 
 
 def test_take_quote_number_delega_en_la_funcion_de_produccion(

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from sqlmodel import Session
 
 from app.db import get_session
+from app.dependencies import BusinessIdDep
 from app.models.catalog import Product, ProductInput, VariantInput, VariantKind
 from app.services import catalog
 from app.templating import templates
@@ -90,7 +91,10 @@ def new_product(request: Request) -> HTMLResponse:
     },
 )
 def create_product(
-    request: Request, session: SessionDep, submitted: Annotated[ProductForm, Form()]
+    request: Request,
+    session: SessionDep,
+    business_id: BusinessIdDep,
+    submitted: Annotated[ProductForm, Form()],
 ) -> Response:
     """Crea el producto y redirige a su detalle."""
     form = submitted.model_dump()
@@ -101,7 +105,7 @@ def create_product(
             request, form, _field_errors(error), status.HTTP_422_UNPROCESSABLE_CONTENT
         )
     try:
-        product = catalog.create_product(session, data)
+        product = catalog.create_product(session, data, business_id=business_id)
     except catalog.DuplicateProductError:
         return _product_form(
             request, form, {"name": DUPLICATE_PRODUCT_MESSAGE}, status.HTTP_409_CONFLICT
@@ -136,6 +140,7 @@ def product_detail(request: Request, session: SessionDep, product_id: int) -> HT
 def add_variant(
     request: Request,
     session: SessionDep,
+    business_id: BusinessIdDep,
     product_id: int,
     submitted: Annotated[VariantForm, Form()],
 ) -> Response:
@@ -149,7 +154,7 @@ def add_variant(
             request, product, form, _field_errors(error), status.HTTP_422_UNPROCESSABLE_CONTENT
         )
     try:
-        catalog.add_variant(session, product_id, data)
+        catalog.add_variant(session, product_id, data, business_id=business_id)
     except catalog.ProductNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
     except catalog.DuplicateVariantError:

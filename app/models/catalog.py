@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, field_validator
 from pydantic_core import PydanticCustomError
-from sqlalchemy import CheckConstraint, Index, text
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint, text
 from sqlmodel import Field, Relationship, SQLModel
 
 MAX_PRICE = 100_000_000
@@ -82,9 +82,16 @@ class Product(SQLModel, table=True):
 
     __table_args__ = (
         CheckConstraint(f"price > 0 AND price <= {MAX_PRICE}", name="ck_product_price_range"),
-        # Solo entre activos: un producto desactivado puede repetir nombre.
+        # RESTRICT: borrar los datos de un negocio debe ser deliberado (data-model.md).
+        ForeignKeyConstraint(
+            ["business_id"], ["business.id"], name="fk_product_business", ondelete="RESTRICT"
+        ),
+        # Destino de las llaves compuestas: variantes y líneas solo de este negocio (FR-003).
+        UniqueConstraint("id", "business_id", name="uq_product_id_business"),
+        # Solo entre activos y dentro de cada negocio (FR-004).
         Index(
             "ux_product_active_name",
+            "business_id",
             "name_key",
             unique=True,
             sqlite_where=text("is_active"),
@@ -93,6 +100,7 @@ class Product(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
+    business_id: int
     name: str = Field(max_length=NAME_MAX_LENGTH)
     name_key: str = Field(max_length=NAME_MAX_LENGTH)
     description: str = Field(default="", max_length=DESCRIPTION_MAX_LENGTH)
@@ -170,6 +178,18 @@ class ProductVariant(SQLModel, table=True):
             name="ck_variant_price_range",
         ),
         CheckConstraint(f"kind IN ({_VARIANT_KINDS_SQL})", name="ck_variant_kind"),
+        ForeignKeyConstraint(
+            ["business_id"], ["business.id"], name="fk_variant_business", ondelete="RESTRICT"
+        ),
+        # La variante es del mismo negocio que su producto: lo impone la base (FR-003).
+        # RESTRICT: nunca hay borrado definitivo; un producto con variantes no se puede borrar.
+        ForeignKeyConstraint(
+            ["product_id", "business_id"],
+            ["product.id", "product.business_id"],
+            name="fk_variant_product_business",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("id", "business_id", name="uq_variant_id_business"),
         # Solo entre activas: una variante desactivada puede repetirse.
         Index(
             "ux_variant_active_kind_value",
@@ -183,8 +203,8 @@ class ProductVariant(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
-    # RESTRICT: nunca hay borrado definitivo; un producto con variantes no se puede borrar.
-    product_id: int = Field(foreign_key="product.id", ondelete="RESTRICT", index=True)
+    business_id: int
+    product_id: int = Field(index=True)
     kind: str = Field(max_length=10)
     value: str = Field(max_length=VARIANT_VALUE_MAX_LENGTH)
     value_key: str = Field(max_length=VARIANT_VALUE_MAX_LENGTH)

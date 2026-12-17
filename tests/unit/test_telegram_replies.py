@@ -177,6 +177,8 @@ def _pending(text: str, reason: ReviewReason, product_id: int | None = None) -> 
 def _quote(*lines: QuoteLine, outcome: AiOutcome = AiOutcome.OK) -> Quote:
     return Quote(
         id=QUOTE_ID,
+        business_id=1,
+        number=QUOTE_ID,
         customer_message="mensaje del cliente",
         created_at=datetime.datetime(2026, 11, 24, 15, tzinfo=datetime.UTC),
         ai_outcome=outcome,

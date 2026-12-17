@@ -263,7 +263,7 @@ REASONS = {
 
 def _line(**fields: Any) -> QuoteLine:
     # `quote_id` lo pone la relación al guardar, como en el servicio.
-    return QuoteLine(business_id=MAIN_BUSINESS_ID, **fields)  # type: ignore[call-arg]
+    return QuoteLine(business_id=MAIN_BUSINESS_ID, **fields)
 
 
 def _ready_line(ref: ReferenceCatalog) -> QuoteLine:
@@ -300,7 +300,7 @@ def _pending_lines(ref: ReferenceCatalog) -> list[QuoteLine]:
 
 def _save_quote(app: FastAPI, *lines: QuoteLine, **fields: Any) -> int:
     with Session(app.state.engine) as session:
-        quote = Quote(  # type: ignore[call-arg]
+        quote = Quote(
             business_id=MAIN_BUSINESS_ID,
             number=take_quote_number(session),
             customer_message="mensaje del cliente",

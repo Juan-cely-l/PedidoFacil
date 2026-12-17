@@ -161,6 +161,7 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     session: Session,
     message: str,
     *,
+    business_id: int,
     extractor: Agent[None, QuoteExtraction] | None,
     timeout_seconds: float,
     today: datetime.date,
@@ -196,6 +197,10 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     if mode_needs_review:
         delivery_mode = DeliveryMode.DOMICILIO
     quote = Quote(
+        business_id=business_id,
+        # En la misma transacción que guarda la cotización: si guardar falla, el rollback
+        # deshace también el incremento del contador (research R4).
+        number=repository.next_quote_number(session, business_id=business_id),
         status=QuoteStatus.BORRADOR,
         customer_message=text,
         created_at=now,
@@ -209,7 +214,7 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
         delivery_mode_needs_review=mode_needs_review,
         delivery_address=delivery_address,
         lines=[
-            QuoteLine(position=position, **draft.model_dump())
+            QuoteLine(business_id=business_id, position=position, **draft.model_dump())
             for position, draft in enumerate(build_lines(extraction, items), start=1)
         ],
     )
@@ -300,6 +305,7 @@ def add_line(session: Session, quote_id: int, data: LineInput) -> QuoteLine:
     quote = get_quote(session, quote_id)
     item = _quotable(session, data.item)
     line = QuoteLine(
+        business_id=quote.business_id,
         quote_id=quote_id,
         position=max((line.position for line in quote.lines), default=0) + 1,
         status=LineStatus.LISTA,

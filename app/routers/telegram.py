@@ -19,6 +19,7 @@ from sqlmodel import Session
 from app.config import Settings, get_app_settings
 from app.dependencies import QuoteExtractor, get_quote_extractor
 from app.services import quotes
+from app.services.business import provisional_business_id
 from app.services.catalog import list_quotable_items
 from app.services.telegram import TelegramBot
 from app.services.telegram_replies import (
@@ -136,6 +137,7 @@ class _Reply:
                 quote = await quotes.quote_message(
                     session,
                     text,
+                    business_id=provisional_business_id(),
                     extractor=self.extractor,
                     timeout_seconds=self.settings.ai_timeout_seconds,
                     today=now.astimezone(COLOMBIA).date(),

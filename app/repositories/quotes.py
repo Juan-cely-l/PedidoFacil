@@ -1,7 +1,9 @@
 """Consultas y persistencia de cotizaciones."""
 
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.models.business import Business
 from app.models.quote import Quote, QuoteLine
 
 
@@ -14,8 +16,24 @@ def save_quote(session: Session, quote: Quote) -> Quote:
 
 
 def next_quote_number(session: Session, *, business_id: int) -> int:
-    """Siguiente número de cotización del negocio (PED-112, research R4). Esqueleto del rojo."""
-    raise NotImplementedError
+    """Siguiente número de cotización del negocio (PED-112, FR-005, research R4).
+
+    Una sola instrucción atómica sobre la fila del negocio, nunca leer y después escribir:
+    entre la lectura y la escritura otra transacción podría leer el mismo valor. En PostgreSQL
+    el UPDATE bloquea la fila hasta el commit, así que dos cotizaciones simultáneas del mismo
+    negocio se serializan.
+
+    No confirma: lo hace `save_quote`, en la misma transacción que guarda la cotización, para
+    que un fallo al guardar deshaga también el incremento.
+    """
+    statement = (
+        update(Business)
+        .where(col(Business.id) == business_id)
+        .values(last_quote_number=col(Business.last_quote_number) + 1)
+        .returning(col(Business.last_quote_number))
+    )
+    number: int = session.connection().execute(statement).scalar_one()
+    return number
 
 
 def get_quote(session: Session, quote_id: int) -> Quote | None:

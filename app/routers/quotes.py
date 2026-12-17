@@ -14,7 +14,7 @@ from sqlmodel import Session
 
 from app.config import Settings, get_app_settings
 from app.db import get_session
-from app.dependencies import QuoteExtractor, get_quote_extractor
+from app.dependencies import BusinessIdDep, QuoteExtractor, get_quote_extractor
 from app.models.quote import AiOutcome, DeliveryInput, LineInput, Quote, QuoteLine, ReviewReason
 from app.services import quotes
 from app.services.catalog import list_quotable_items
@@ -97,9 +97,10 @@ def new_quote(request: Request, session: SessionDep) -> HTMLResponse:
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "Mensaje vacío o demasiado largo"},
     },
 )
-async def create_quote(
+async def create_quote(  # noqa: PLR0913, PLR0917  (cada dependencia es un parámetro)
     request: Request,
     session: SessionDep,
+    business_id: BusinessIdDep,
     settings: SettingsDep,
     extractor: ExtractorDep,
     message: Annotated[str, Form()] = "",
@@ -110,6 +111,7 @@ async def create_quote(
         quote = await quotes.quote_message(
             session,
             message,
+            business_id=business_id,
             extractor=extractor,
             timeout_seconds=settings.ai_timeout_seconds,
             today=now.astimezone(COLOMBIA).date(),

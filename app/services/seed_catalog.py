@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.models.catalog import Product, ProductInput, VariantInput, VariantKind, normalize_key
+from app.services.business import provisional_business_id
 from app.services.catalog import add_variant, create_product, list_products
 
 
@@ -73,7 +74,9 @@ class SeedSummary:
     variants_skipped: int
 
 
-def seed_catalog(session: Session, catalog: tuple[DemoProduct, ...] = DEMO_CATALOG) -> SeedSummary:
+def seed_catalog(
+    session: Session, catalog: tuple[DemoProduct, ...] = DEMO_CATALOG, *, business_id: int
+) -> SeedSummary:
     """Crea lo que falta del catálogo y devuelve el resumen.
 
     Un producto existente (activo o no) se omite. Solo si tiene al menos una variante activa
@@ -88,7 +91,11 @@ def seed_catalog(session: Session, catalog: tuple[DemoProduct, ...] = DEMO_CATAL
     for demo in catalog:
         product = existing.get(normalize_key(demo.name))
         if product is None:
-            product = create_product(session, ProductInput(name=demo.name, price=_base_price(demo)))
+            product = create_product(
+                session,
+                ProductInput(name=demo.name, price=_base_price(demo)),
+                business_id=business_id,
+            )
             products_created += 1
             missing = demo.variants
         else:
@@ -100,15 +107,19 @@ def seed_catalog(session: Session, catalog: tuple[DemoProduct, ...] = DEMO_CATAL
                 session,
                 _required_id(product.id),
                 VariantInput(kind=_required_kind(demo), value=value, price=price),
+                business_id=business_id,
             )
             variants_created += 1
     return SeedSummary(products_created, products_skipped, variants_created, variants_skipped)
 
 
 def run_seed(engine: Engine) -> SeedSummary:
-    """Siembra con su propia sesión y registra solo el resumen, nunca el catálogo."""
+    """Siembra con su propia sesión y registra solo el resumen, nunca el catálogo.
+
+    Siembra en el negocio del puente provisional (FR-015).
+    """
     with Session(engine) as session:
-        summary = seed_catalog(session)
+        summary = seed_catalog(session, business_id=provisional_business_id())
     logger.info(
         "Catálogo de demostración: productos creados=%d, omitidos=%d; "
         "variantes creadas=%d, omitidas=%d",
