@@ -1049,6 +1049,11 @@ def test_take_quote_number_delega_en_la_funcion_de_produccion(
     Si el ayudante tuviera su propia copia de la instrucción, la suite seguiría verde aunque
     producción empezara a duplicar números. Sin rojo natural: se verifica por mutación en el
     verde (plan.md, «Pruebas sin rojo natural»).
+
+    Verificada por mutación el 2026-12-17: `take_quote_number` con su propia copia de la
+    instrucción `UPDATE business … RETURNING last_quote_number` → falla con
+    `sqlalchemy.exc.NoResultFound: No row was found when one was required` (la copia no pasa por
+    la función parcheada y busca el negocio 3, que no existe).
     """
     calls: list[int] = []
 

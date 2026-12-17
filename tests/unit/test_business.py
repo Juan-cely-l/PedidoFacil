@@ -132,6 +132,11 @@ def test_solo_el_puente_conoce_el_negocio_1() -> None:
     Límites conocidos: no ve llamadas indirectas (`getattr`, funciones guardadas en variables) ni
     funciones por negocio cuyo parámetro no se llame `business_id`. Si en el rojo ninguna función
     recibe `business_id`, la guarda falla: sin funciones por negocio no hay nada que proteger.
+
+    Verificada por mutación el 2026-12-17: una función en `app/routers/catalog.py` que llama a
+    `catalog.create_product(…, business_id=7)` sin recibir `business_id` ni usar el puente →
+    falla con `AssertionError` y el problema «app/routers/catalog.py:202: _mutacion_t026 llama a
+    ['create_product'] sin recibir business_id ni usar el puente».
     """
     modules = _parsed()
     scoped = _scoped_functions(modules)
