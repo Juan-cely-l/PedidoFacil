@@ -1051,9 +1051,9 @@ def test_take_quote_number_delega_en_la_funcion_de_produccion(
     verde (plan.md, «Pruebas sin rojo natural»).
 
     Verificada por mutación el 2026-12-17: `take_quote_number` con su propia copia de la
-    instrucción `UPDATE business … RETURNING last_quote_number` → falla con
-    `sqlalchemy.exc.NoResultFound: No row was found when one was required` (la copia no pasa por
-    la función parcheada y busca el negocio 3, que no existe).
+    instrucción `UPDATE business … RETURNING last_quote_number`, sobre el negocio 1 (el que crea
+    la fixture) → falla con `AssertionError: assert 1 == 987`. La copia sobre el negocio 3, que
+    no existe, fallaba antes con `NoResultFound`: detectaba la mutación por accidente.
     """
     calls: list[int] = []
 
