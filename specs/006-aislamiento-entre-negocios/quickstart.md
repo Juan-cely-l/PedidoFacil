@@ -119,6 +119,87 @@ dev app/main.py`: el catálogo y las cotizaciones reales se ven igual que en pro
 **3.8 Limpieza.** Borrar la rama de Neon (con permiso del autor). Anotar en el PR los conteos de
 3.2 y 3.4 y el resultado de 3.5 y 3.6 como evidencia.
 
+### Evidencia (2026-12-18)
+
+Rama de Neon creada desde `production` el 2026-12-17 y verificada el 2026-12-18 (T027–T028).
+Antes de cada `upgrade` y `downgrade`, en el mismo comando, se comprobó que el host que resolvía
+la configuración de la app era el de la rama y no el de producción; la cadena de conexión se pasó
+solo como variable de entorno del proceso, nunca escrita. Producción no recibió conexiones.
+
+**3.2 Foto de antes** (revisión `614686bd97d9`). Huella: `md5` de las filas de cada tabla,
+ordenadas por `id`, con las columnas que existían antes de migrar.
+
+| Tabla | Filas | Huella |
+|---|---|---|
+| `product` | 12 | `fbd9f3191eb6e0fb87c0795a365c0a94` |
+| `product_variant` | 14 | `de072d6ebfacd0a94f2c50a57cc19d0f` |
+| `quote` | 27 | `8b5258d13fd75434cf3b2c47c64754f8` |
+| `quote_line` | 22 | `0d3e5924872dc2838885d7203a7cb39c` |
+
+`max(quote.id)` = 27. Nombres reales de las llaves sin nombre, iguales a los que la reversión
+restaura (research R3): `product_variant_product_id_fkey`, `quote_line_quote_id_fkey`,
+`quote_line_product_id_fkey` y `quote_line_variant_id_fkey`. No hizo falta corregir la migración.
+
+**3.3 y 3.4 Después de aplicar** (revisión `281a92525a72`):
+
+- Conteos y huellas idénticos a 3.2 en las cuatro tablas.
+- 0 filas con `business_id` distinto de 1 en cada tabla; 0 cotizaciones con `number <> id`.
+- `business`: una fila, `(1, 'Negocio principal', 27)`: `last_quote_number = max(quote.id)`.
+- Llaves: `fk_product_business`, `fk_variant_business`, `fk_quote_business` y
+  `fk_quote_line_business` → `business(id)` `ON DELETE RESTRICT`; `fk_variant_product_business`,
+  `fk_quote_line_product_business` y `fk_quote_line_variant_business` `RESTRICT`;
+  `fk_quote_line_quote_business` `CASCADE`.
+
+Dentro de una transacción que se revirtió al final:
+
+| Intento | Resultado |
+|---|---|
+| `INSERT INTO product` sin `business_id` | `23502`: `null value in column "business_id" of relation "product" violates not-null constraint` |
+| `INSERT INTO business (name, last_quote_number) … RETURNING id` | Devuelve **2** (la secuencia se ajustó, research R10) |
+| Variante del negocio 2 sobre un producto del negocio 1 | `23503`: `violates foreign key constraint "fk_variant_product_business"` |
+| Línea del negocio 2 en una cotización del negocio 1 | `23503`: `violates foreign key constraint "fk_quote_line_quote_business"` |
+| Línea de una cotización del negocio 2 con un producto del negocio 1 | `23503`: `violates foreign key constraint "fk_quote_line_product_business"` |
+| Línea de una cotización del negocio 2 con una variante del negocio 1 | `23503`: `violates foreign key constraint "fk_quote_line_variant_business"` |
+| Controles: las mismas filas dentro de su propio negocio | Aceptadas (el rechazo se debe al cruce, no a otra columna) |
+
+En SQLite el error de una llave foránea no dice cuál falló; aquí cada caso nombra su llave
+compuesta.
+
+**3.5 Reversión.**
+
+1. Con dos negocios: `downgrade -1` falla con `RuntimeError: No se puede revertir PED-112: hay 2
+   negocios. Revertir quitaría la columna business_id y mezclaría los datos de todos en uno solo.
+   Deja un único negocio antes de revertir.` Revisión, columnas, conteos y huellas sin cambios.
+2. Con uno: `downgrade -1` termina; no existe `business`, ninguna tabla tiene `business_id`,
+   `quote` no tiene `number`; columnas, conteos y huellas iguales a 3.2, y las llaves vuelven con
+   sus nombres originales.
+3. `upgrade head` otra vez: igual que 3.4.
+
+**3.6 Fallo a mitad.** Con `CREATE INDEX uq_quote_business_number ON product (id)`, el `upgrade`
+falla en el paso 5 con `psycopg.errors.DuplicateTable: relation "uq_quote_business_number"
+already exists` (en `ALTER TABLE quote ADD CONSTRAINT uq_quote_business_number UNIQUE
+(business_id, number)`). La base queda intacta: revisión `614686bd97d9`, sin `business`, sin
+`business_id` ni `number`, conteos y huellas iguales a 3.2. Tras `DROP INDEX`, `upgrade head`
+deja todo igual que 3.4.
+
+**Corridas que no probaron nada (errores del script de verificación, no de la migración).** Se
+dejan aquí porque una verificación que falla por la razón equivocada se parece a una que pasa:
+
+1. La primera corrida de las pruebas de 3.4 reusó las sentencias `INSERT` de las pruebas de
+   SQLite, que escriben los booleanos como `0` y `1`. PostgreSQL las rechazó todas por tipo
+   (`42804: column "is_active" is of type boolean but expression is of type integer`) antes de
+   evaluar ninguna restricción: ningún rechazo de esa corrida decía nada sobre las llaves. Se
+   corrigió usando `true`/`false`.
+2. En la segunda, la variante cruzada y su control fallaron por `23505` en
+   `ux_variant_active_kind_value`: un paso previo del mismo script ya había creado esa variante
+   sobre el producto. Era el índice de unicidad, no la llave compuesta. Se corrigió usando otro
+   valor de variante; desde entonces falla por `fk_variant_product_business` y el control se
+   acepta.
+
+Cada corrida se revirtió entera. Como las secuencias de PostgreSQL no retroceden con un
+`ROLLBACK`, esas corridas consumieron los `id` 2 a 4 de `business`; la tabla se recreó en 3.5 y la
+corrida limpia volvió a recibir el 2.
+
 ## 4. Despliegue
 
 1. Inmediatamente antes de integrar: crear una rama de respaldo de producción en Neon (punto de
