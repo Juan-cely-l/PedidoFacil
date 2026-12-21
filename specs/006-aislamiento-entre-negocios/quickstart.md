@@ -16,14 +16,15 @@ aparece omitida («falta TEST_POSTGRES_URL») salvo que se ejecute como en 1.1.
 ### 1.1 Prueba de concurrencia contra PostgreSQL local (research R13)
 
 ```bash
-docker run --rm -d --name pedidofacil-pg-test -e POSTGRES_PASSWORD=prueba -p 55432:5432 postgres:17
-TEST_POSTGRES_URL='postgresql://postgres:prueba@localhost:55432/postgres' \
+docker run --rm -d --name pedidofacil-pg-test -e POSTGRES_PASSWORD=prueba -p 127.0.0.1:55432:5432 postgres:18
+TEST_POSTGRES_URL='postgresql://postgres:prueba@127.0.0.1:55432/postgres' \
   uv run pytest tests/integration/test_quote_numbering_postgres.py -v
 docker stop pedidofacil-pg-test
 ```
 
 Esperado: la prueba pasa (números distintos y consecutivos). Es un contenedor local y desechable:
-ni Neon ni producción.
+ni Neon ni producción. Usa la misma versión mayor de PostgreSQL que el proyecto de Neon (18) y
+publica el puerto solo en `127.0.0.1`, no en todas las interfaces.
 
 Las pruebas que importan para esta rama:
 
