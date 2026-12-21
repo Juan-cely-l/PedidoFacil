@@ -316,8 +316,8 @@ def _save_quote(app: FastAPI, *lines: QuoteLine, **fields: Any) -> int:
 
 
 def _row_with(html: str, text: str) -> str:
-    row: str
-    (row,) = [row for row in re.findall(r"<tr\b.*?</tr>", html, re.DOTALL) if text in row]
+    rows: list[str] = re.findall(r"<tr\b.*?</tr>", html, re.DOTALL)
+    (row,) = [row for row in rows if text in row]
     return row
 
 
