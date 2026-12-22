@@ -232,7 +232,8 @@ def test_un_producto_de_otro_negocio_responde_como_inexistente(
     uno que no existe.
 
     Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que busca el producto dentro del
-    negocio. Queda como regresión; se verifica por mutación en el verde.
+    negocio. Queda como regresión. Verificada por mutación el 2026-12-22: sin el filtro por
+    negocio en `get_product`, falla con `assert 200 == 404`.
     """
     with Session(auth_app.state.engine) as session:
         other = add_business(session, "Negocio 2")

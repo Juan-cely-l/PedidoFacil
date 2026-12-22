@@ -925,7 +925,8 @@ def test_un_numero_que_solo_existe_en_el_negocio_2_responde_como_inexistente(
     """La n.º 2 solo existe en el negocio 2: responde igual que una que no existe (FR-013).
 
     Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que busca la cotización por número dentro
-    del negocio. Queda como regresión; se verifica por mutación en el verde.
+    del negocio. Queda como regresión. Verificada por mutación el 2026-12-22: sin el filtro por
+    negocio en `get_quote_by_number`, falla con `assert 200 == 404`.
     """
     foreign, missing = OTHER_BUSINESS_QUOTES, 999
 
@@ -943,7 +944,8 @@ def test_cotizar_redirige_al_numero_y_no_al_id(
     """Ampliación de T050: la redirección después de cotizar usa el número.
 
     Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que redirige con `quote_number`. Queda
-    como regresión; se verifica por mutación en el verde.
+    como regresión. Verificada por mutación el 2026-12-22: con `quote.id` en la redirección,
+    falla con `AssertionError: assert '/cotizaciones/3' == '/cotizaciones/1'`.
     """
     with Session(auth_app.state.engine) as session:
         occupy_first_quote_ids(session)
@@ -964,7 +966,8 @@ def test_cada_formulario_redirige_al_numero_y_no_al_id(
     """Ampliación de T050: después de cada POST del detalle, la redirección usa el número.
 
     Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que redirige con `quote_number`. Queda
-    como regresión; se verifica por mutación en el verde.
+    como regresión. Verificada por mutación el 2026-12-22: con `quote.id` en la redirección,
+    falla con `AssertionError: assert '/cotizaciones/3' == '/cotizaciones/1'`.
     """
     base = f"/cotizaciones/{FIRST_NUMBER}"
     line_id = _line_ids(auth_app, numbered)[0]
