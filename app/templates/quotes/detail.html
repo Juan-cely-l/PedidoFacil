@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Cotización n.º {{ quote.id }} · PedidoFácil{% endblock %}
+{% block title %}Cotización n.º {{ quote.number }} · PedidoFácil{% endblock %}
 {% block content %}
 <hgroup>
-  <h1>Cotización n.º {{ quote.id }}</h1>
+  <h1>Cotización n.º {{ quote.number }}</h1>
   <p>{{ quote.status | capitalize }} · creada el {{ quote.created_at | colombia }}</p>
   {% if pending %}<p><mark>Incompleta: {{ pending }} línea(s) por revisar</mark></p>{% endif %}
 </hgroup>
@@ -47,7 +47,7 @@
         <td>
           <details{% if row.errors %} open{% endif %}>
             <summary>{{ "Elegir producto" if row.reason else "Corregir" }}</summary>
-            <form method="post" action="/cotizaciones/{{ quote.id }}/lineas/{{ row.line.id }}">
+            <form method="post" action="/cotizaciones/{{ quote.number }}/lineas/{{ row.line.id }}">
               <select name="item" aria-label="Producto" required{% if row.errors.item %} aria-invalid="true"{% endif %}>
                 <option value="">Elige un producto</option>
                 {% for option in options %}
@@ -60,7 +60,7 @@
               <button type="submit">Guardar</button>
             </form>
           </details>
-          <form method="post" action="/cotizaciones/{{ quote.id }}/lineas/{{ row.line.id }}/eliminar">
+          <form method="post" action="/cotizaciones/{{ quote.number }}/lineas/{{ row.line.id }}/eliminar">
             <button type="submit" class="secondary outline">Eliminar</button>
           </form>
         </td>
@@ -85,7 +85,7 @@
 
 <h3>Agregar producto</h3>
 {% if options %}
-<form method="post" action="/cotizaciones/{{ quote.id }}/lineas">
+<form method="post" action="/cotizaciones/{{ quote.number }}/lineas">
   <label>Producto
     <select name="item" required{% if errors.item %} aria-invalid="true" aria-describedby="item-error"{% endif %}>
       <option value="">Elige un producto</option>
@@ -128,7 +128,7 @@
 </dl>
 <details{% if delivery_errors %} open{% endif %}>
   <summary>Corregir la entrega</summary>
-  <form method="post" action="/cotizaciones/{{ quote.id }}/entrega">
+  <form method="post" action="/cotizaciones/{{ quote.number }}/entrega">
     <label>Fecha de entrega
       <input type="date" name="date" value="{{ delivery_form.date }}"{% if delivery_errors.date %} aria-invalid="true"{% endif %}>
       {% if delivery_errors.date %}<small>{{ delivery_errors.date }}</small>{% endif %}

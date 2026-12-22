@@ -132,7 +132,7 @@ def owner_notice(quote: Quote, base_url: str, *, customer_username: str | None) 
     Lleva el @usuario del cliente para que el dueño le escriba desde su cuenta; si no tiene, lo
     dice. Es un mensaje privado al dueño: ese dato nunca va a los logs (principio VI).
     """
-    link = f"{base_url}/cotizaciones/{quote.id}"
+    link = f"{base_url}/cotizaciones/{quote.number}"
     if quote.ai_outcome != AiOutcome.OK:
         reason = ": la IA no pudo procesarla"
     elif not quote.lines:
@@ -146,4 +146,4 @@ def owner_notice(quote: Quote, base_url: str, *, customer_username: str | None) 
         if customer_username
         else "El cliente no tiene usuario de Telegram."
     )
-    return f"Cotización n.º {quote.id} por Telegram{reason}.\n{contact}\nRevísala: {link}"
+    return f"Cotización n.º {quote.number} por Telegram{reason}.\n{contact}\nRevísala: {link}"
