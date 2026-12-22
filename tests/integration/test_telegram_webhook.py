@@ -24,12 +24,14 @@ from app.services import catalog
 from app.services.telegram import TelegramBot
 from tests.doubles import (
     EMPTY_EXTRACTION,
+    OTHER_BUSINESS_QUOTES,
     ReferenceCatalog,
     ScriptedModel,
     create_test_schema,
     extraction_model,
     failing_model,
     line_payload,
+    occupy_first_quote_ids,
     quote_agent,
     seed_reference_catalog,
     slow_model,
@@ -553,3 +555,27 @@ def test_el_aviso_al_duenio_dice_como_contactar_al_cliente(
     assert expected in notice
     # El @usuario es para el dueño: el cliente no lo recibe de vuelta.
     assert all("@" not in reply for reply in _to(bot_api, CUSTOMER_CHAT))
+
+
+# PED-112, ciclo 3 (T052): el aviso al dueño lleva el número por negocio, nunca el id.
+
+
+def test_el_aviso_al_duenio_enlaza_el_numero_aunque_el_id_sea_otro(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    app = telegram.app
+    assert isinstance(app, FastAPI)
+    with Session(app.state.engine) as session:
+        occupy_first_quote_ids(session)
+    ref = _seed(telegram)
+    _use(telegram, _model(line_payload(ref.cafe_id, None, 1, "un cafe")))
+
+    _post(telegram, "un cafe")
+
+    stored = _stored(telegram, "un cafe")
+    assert (stored.id, stored.number) == (OTHER_BUSINESS_QUOTES + 1, 1)
+    (notice,) = _to(bot_api, OWNER_CHAT)
+    assert notice.splitlines()[0] == "Cotización n.º 1 por Telegram."
+    assert notice.splitlines()[-1] == "Revísala: http://testserver/cotizaciones/1"
+    assert f"/cotizaciones/{stored.id}" not in notice
+    assert f"n.º {stored.id}" not in notice

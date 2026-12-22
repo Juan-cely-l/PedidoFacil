@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import datetime
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from starlette.responses import RedirectResponse, Response
 
 from app.models.business import Business
 from app.models.catalog import ProductInput, VariantInput, VariantKind
+from app.models.quote import AiOutcome, Quote
 from app.repositories import quotes as quotes_repository
 from app.services import catalog
 from app.services.identity import LoginFailed, VerifiedIdentity
@@ -262,6 +264,32 @@ def take_quote_number(session: Session, business_id: int = MAIN_BUSINESS_ID) -> 
     empezara a duplicar números. No confirma; confirma quien guarda la cotización.
     """
     return quotes_repository.next_quote_number(session, business_id=business_id)
+
+
+# PED-112, ciclo 3: cotizaciones cuyo id no coincide con su número.
+OTHER_BUSINESS_QUOTES = 2
+
+
+def occupy_first_quote_ids(session: Session) -> int:
+    """Crea el negocio 2 con dos cotizaciones (n.º 1 y 2) y devuelve su id.
+
+    Ocupan los `id` 1 y 2: la primera cotización del negocio 1 que se cree después tiene la
+    n.º 1 y el `id` 3. Con eso, una página o un aviso que mostrara el `id` en lugar del número
+    no pasa por casualidad. Sin líneas: solo hacen falta sus `id`.
+    """
+    business_id = add_business(session, "Negocio 2")
+    for _ in range(OTHER_BUSINESS_QUOTES):
+        session.add(
+            Quote(
+                business_id=business_id,
+                number=take_quote_number(session, business_id),
+                customer_message="mensaje de otro negocio",
+                created_at=datetime.datetime(2026, 11, 18, 9, tzinfo=datetime.UTC),
+                ai_outcome=AiOutcome.OK,
+            )
+        )
+        session.commit()
+    return business_id
 
 
 @dataclass(frozen=True)

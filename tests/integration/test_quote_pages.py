@@ -21,12 +21,14 @@ from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReas
 from tests.doubles import (
     EMPTY_EXTRACTION,
     MAIN_BUSINESS_ID,
+    OTHER_BUSINESS_QUOTES,
     ReferenceCatalog,
     ScriptedModel,
     extraction_model,
     failing_model,
     line_payload,
     log_in,
+    occupy_first_quote_ids,
     quote_agent,
     seed_reference_catalog,
     slow_model,
@@ -861,3 +863,120 @@ def test_la_entrega_de_una_cotizacion_inexistente_responde_404(client: TestClien
     response = client.post("/cotizaciones/999/entrega", data={"date": ""})
 
     assert response.status_code == 404
+
+
+# PED-112, ciclo 3 (T050): la web muestra y enlaza el número por negocio, nunca el id.
+# El negocio 2 crea antes dos cotizaciones: la n.º 1 del negocio 1 tiene el id 3. Cada prueba
+# exige el número y prohíbe el id, para que no pase por casualidad.
+
+FIRST_NUMBER = 1
+FIRST_ID = OTHER_BUSINESS_QUOTES + 1
+
+
+@pytest.fixture
+def numbered(auth_app: FastAPI, ref: ReferenceCatalog) -> int:
+    """La n.º 1 del negocio 1, con id 3; devuelve su id."""
+    with Session(auth_app.state.engine) as session:
+        occupy_first_quote_ids(session)
+    quote_id = _draft(auth_app, ref)
+    stored = _stored_quote(auth_app, quote_id)
+    assert (stored.id, stored.number) == (FIRST_ID, FIRST_NUMBER)
+    return quote_id
+
+
+def test_la_lista_muestra_y_enlaza_el_numero_y_no_el_id(client: TestClient, numbered: int) -> None:
+    html = client.get("/cotizaciones").text
+
+    assert f"Cotización n.º {FIRST_NUMBER}" in html
+    assert f'href="/cotizaciones/{FIRST_NUMBER}"' in html
+    assert f"/cotizaciones/{FIRST_ID}" not in html
+    assert f"n.º {FIRST_ID}" not in html
+
+
+def test_el_detalle_muestra_el_numero_en_el_titulo_y_el_encabezado(
+    client: TestClient, numbered: int
+) -> None:
+    response = client.get(f"/cotizaciones/{FIRST_NUMBER}")
+
+    assert response.status_code == 200
+    html = response.text
+    assert f"<title>Cotización n.º {FIRST_NUMBER} · PedidoFácil</title>" in html
+    assert f"<h1>Cotización n.º {FIRST_NUMBER}</h1>" in html
+    assert f"n.º {FIRST_ID}" not in html
+
+
+def test_los_formularios_del_detalle_apuntan_al_numero(
+    client: TestClient, auth_app: FastAPI, numbered: int
+) -> None:
+    html = client.get(f"/cotizaciones/{FIRST_NUMBER}").text
+
+    base = f"/cotizaciones/{FIRST_NUMBER}"
+    assert f'action="{base}/lineas"' in html
+    assert f'action="{base}/entrega"' in html
+    for line_id in _line_ids(auth_app, numbered):
+        assert f'action="{base}/lineas/{line_id}"' in html
+        assert f'action="{base}/lineas/{line_id}/eliminar"' in html
+    assert f"/cotizaciones/{FIRST_ID}" not in html
+
+
+def test_un_numero_que_solo_existe_en_el_negocio_2_responde_como_inexistente(
+    client: TestClient, numbered: int
+) -> None:
+    """La n.º 2 solo existe en el negocio 2: responde igual que una que no existe (FR-013).
+
+    Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que busca la cotización por número dentro
+    del negocio. Queda como regresión; se verifica por mutación en el verde.
+    """
+    foreign, missing = OTHER_BUSINESS_QUOTES, 999
+
+    for path in ("", "/lineas", "/entrega"):
+        method = client.get if path == "" else client.post
+        foreign_response = method(f"/cotizaciones/{foreign}{path}")
+        missing_response = method(f"/cotizaciones/{missing}{path}")
+        assert foreign_response.status_code == 404, path
+        assert foreign_response.json() == missing_response.json(), path
+
+
+def test_cotizar_redirige_al_numero_y_no_al_id(
+    client: TestClient, auth_app: FastAPI, ref: ReferenceCatalog, use_model: None
+) -> None:
+    """Ampliación de T050: la redirección después de cotizar usa el número.
+
+    Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que redirige con `quote_number`. Queda
+    como regresión; se verifica por mutación en el verde.
+    """
+    with Session(auth_app.state.engine) as session:
+        occupy_first_quote_ids(session)
+    _install(auth_app, _two_products(ref))
+
+    response = client.post(
+        "/cotizaciones", data={"message": "dos tortas medianas y un cafe"}, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/cotizaciones/{FIRST_NUMBER}"
+
+
+@pytest.mark.parametrize("action", ["agregar", "editar", "eliminar", "entrega"])
+def test_cada_formulario_redirige_al_numero_y_no_al_id(
+    client: TestClient, auth_app: FastAPI, ref: ReferenceCatalog, numbered: int, action: str
+) -> None:
+    """Ampliación de T050: después de cada POST del detalle, la redirección usa el número.
+
+    Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que redirige con `quote_number`. Queda
+    como regresión; se verifica por mutación en el verde.
+    """
+    base = f"/cotizaciones/{FIRST_NUMBER}"
+    line_id = _line_ids(auth_app, numbered)[0]
+    item = {"item": str(ref.cafe_id), "quantity": "1"}
+    path, data = {
+        "agregar": (f"{base}/lineas", item),
+        "editar": (f"{base}/lineas/{line_id}", item),
+        "eliminar": (f"{base}/lineas/{line_id}/eliminar", {}),
+        "entrega": (f"{base}/entrega", {"date": "", "time": "", "mode": "", "address": ""}),
+    }[action]
+
+    response = client.post(path, data=data, follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == base
