@@ -4,6 +4,8 @@ ENVIRONMENT se fija en "test" antes de que cualquier prueba importe `app`, para 
 configuración nunca lea el `.env` del desarrollador ni use valores de otro ambiente.
 """
 
+import asyncio
+import datetime
 import logging
 import os
 from collections.abc import Iterator
@@ -21,8 +23,20 @@ import app.models  # noqa: F401  (registra las tablas en SQLModel.metadata)
 # lo importa a nivel de módulo antes de que se fije ENVIRONMENT aquí.
 from app.config import Settings
 from app.db import build_engine
+from app.models.catalog import ProductInput, VariantInput, VariantKind
+from app.services import catalog, quotes
 from app.services.identity import get_identity_provider
-from tests.doubles import FakeIdentityProvider, create_test_schema, log_in
+from tests.doubles import (
+    BusinessFixture,
+    FakeIdentityProvider,
+    TwoBusinesses,
+    add_business,
+    create_test_schema,
+    extraction_model,
+    line_payload,
+    log_in,
+    quote_agent,
+)
 
 os.environ["ENVIRONMENT"] = "test"
 
@@ -86,6 +100,127 @@ def session() -> Iterator[Session]:
     with Session(engine) as db_session:
         yield db_session
     engine.dispose()
+
+
+# PED-112, ciclo 2 (T032): dos negocios con catálogo y cotizaciones propios.
+_TWO_BUSINESSES_DAY = datetime.date(2026, 11, 18)
+
+
+def _at(hour: int, minute: int = 0) -> datetime.datetime:
+    return datetime.datetime(2026, 11, 18, hour, minute, tzinfo=datetime.UTC)
+
+
+def _required(value: int | None) -> int:
+    assert value is not None
+    return value
+
+
+def _fill_business(  # noqa: PLR0913  (cada negocio difiere en todos estos datos)
+    session: Session,
+    business_id: int,
+    *,
+    torta_price: int,
+    own_product: tuple[str, int],
+    extra_products: tuple[tuple[str, int], ...],
+    quote_times: tuple[datetime.datetime, ...],
+) -> BusinessFixture:
+    """Carga el catálogo y las cotizaciones de un negocio con las funciones de producción.
+
+    Solo usa funciones cuya firma no cambia en el ciclo 2 (`create_product`, `add_variant` y
+    `quote_message`), para que la fixture no dependa del código que el ciclo 2 implementa.
+    """
+    for name, price in extra_products:
+        catalog.create_product(
+            session, ProductInput(name=name, price=price), business_id=business_id
+        )
+    torta = catalog.create_product(
+        session,
+        ProductInput(name="Torta de chocolate", price=torta_price),
+        business_id=business_id,
+    )
+    torta_id = _required(torta.id)
+    mediana = catalog.add_variant(
+        session,
+        torta_id,
+        VariantInput(kind=VariantKind.TAMANO, value="Mediana"),
+        business_id=business_id,
+    )
+    own_name, own_price = own_product
+    own = catalog.create_product(
+        session, ProductInput(name=own_name, price=own_price), business_id=business_id
+    )
+    variant_id = _required(mediana.id)
+    model = extraction_model(
+        {
+            "lines": [line_payload(torta_id, variant_id, 1, "una torta mediana")],
+            "delivery_date": None,
+            "delivery_time": None,
+            "delivery_mode": None,
+            "delivery_address": None,
+        }
+    )
+    created = [
+        asyncio.run(
+            quotes.quote_message(
+                session,
+                "una torta mediana",
+                business_id=business_id,
+                extractor=quote_agent(model),
+                timeout_seconds=10,
+                today=_TWO_BUSINESSES_DAY,
+                now=moment,
+            )
+        )
+        for moment in quote_times
+    ]
+    return BusinessFixture(
+        business_id=business_id,
+        torta_id=torta_id,
+        torta_variant_id=variant_id,
+        torta_price=torta_price,
+        own_product_id=_required(own.id),
+        own_product_name=own_name,
+        quote_ids=tuple(_required(quote.id) for quote in created),
+        quote_numbers=tuple(quote.number for quote in created),
+        quote_line_ids=tuple(_required(quote.lines[0].id) for quote in created),
+    )
+
+
+@pytest.fixture
+def two_businesses(session: Session) -> TwoBusinesses:
+    """Negocios A y B con el mismo producto a precios distintos (T032, plan.md ciclo 2).
+
+    B se crea **antes** que A y con más filas, para que ninguna prueba dependa de que A sea el
+    negocio 1, tenga el `id` menor o que sus filas empiecen en el `id` 1: la n.º 1 de A tiene
+    un `id` distinto de 1. El negocio 1 de la fixture `session` existe y queda vacío.
+
+    - B: «Pan de bono grande», «Torta de chocolate» a 52.000 (variante Mediana), «Pandebono»
+      y tres cotizaciones (n.º 1 a 3).
+    - A: «Torta de chocolate» a 45.000 (variante Mediana), «Café» y dos cotizaciones (n.º 1 y
+      2). La n.º 3 solo existe en B.
+
+    Las horas se intercalan entre negocios para que el orden de una lista no salga del filtro.
+    Cada cotización tiene una línea lista: la torta mediana de su propio negocio.
+    """
+    business_b = add_business(session, "Negocio B")
+    business_a = add_business(session, "Negocio A")
+    b = _fill_business(
+        session,
+        business_b,
+        torta_price=52000,
+        own_product=("Pandebono", 2200),
+        extra_products=(("Pan de bono grande", 4000),),
+        quote_times=(_at(9), _at(10, 30), _at(12)),
+    )
+    a = _fill_business(
+        session,
+        business_a,
+        torta_price=45000,
+        own_product=("Café", 3500),
+        extra_products=(),
+        quote_times=(_at(10), _at(11)),
+    )
+    return TwoBusinesses(a=a, b=b)
 
 
 @pytest.fixture

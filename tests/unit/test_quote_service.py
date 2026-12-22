@@ -7,6 +7,7 @@ catálogo de referencia, nunca de la extracción simulada, que no puede traerlos
 import asyncio
 import datetime
 import time
+from collections.abc import Callable
 
 import pytest
 from pydantic import ValidationError
@@ -21,8 +22,10 @@ from pydantic_ai.exceptions import (
     UsageLimitExceeded,
 )
 from pydantic_ai.models.fallback import FallbackModel
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
+from app.models.business import Business
 from app.models.catalog import Product, ProductVariant
 from app.models.quote import (
     AiOutcome,
@@ -38,9 +41,12 @@ from app.services import quotes
 from app.services.quote_ai import QuoteExtraction
 from tests.banco_mensajes import MENSAJES
 from tests.doubles import (
+    BOTH_WAYS,
     EMPTY_EXTRACTION,
+    BusinessFixture,
     ReferenceCatalog,
     ScriptedModel,
+    TwoBusinesses,
     add_business,
     extraction_model,
     failing_model,
@@ -1065,3 +1071,247 @@ def test_take_quote_number_delega_en_la_funcion_de_produccion(
 
     assert take_quote_number(session, 3) == 987
     assert calls == [3]
+
+
+# PED-112, ciclo 2 (T034): cada operación de cotización se limita al negocio (FR-012 a FR-014).
+# Cada prueba va en los dos sentidos cuando el dato lo permite: A no ve lo de B y B no ve lo de A.
+
+
+def _stored(session: Session, quote_id: int) -> Quote:
+    session.expire_all()
+    quote = session.get(Quote, quote_id)
+    assert quote is not None
+    return quote
+
+
+def _item(side: BusinessFixture) -> str:
+    """La torta mediana del negocio, en el formato de `LineInput.item`."""
+    return f"{side.torta_id}:{side.torta_variant_id}"
+
+
+@BOTH_WAYS
+def test_cotizar_en_un_negocio_usa_solo_su_catalogo_y_sus_precios(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+    model = _model(
+        line_payload(own.torta_id, own.torta_variant_id, 2, "dos tortas"),
+        # Una IA que se equivoca y devuelve los ids del otro negocio no le pone su precio.
+        line_payload(other.torta_id, other.torta_variant_id, 1, "otra torta"),
+    )
+
+    quote = _quote(session, "dos tortas y otra torta", model, business_id=own.business_id)
+
+    assert [(line.status, line.unit_price) for line in quote.lines] == [
+        (LineStatus.LISTA, own.torta_price),
+        (LineStatus.POR_REVISAR, None),
+    ]
+    assert (quote.lines[1].review_reason, quote.lines[1].product_id) == (
+        ReviewReason.NO_RECONOCIDO,
+        None,
+    )
+    assert quotes.quote_total(quote) == 2 * own.torta_price
+    assert other.own_product_name not in model.user_prompt
+
+
+# Las n.º de cada negocio, de la más reciente a la más antigua (horas de `two_businesses`).
+NEWEST_FIRST = {"a": [2, 1], "b": [3, 2, 1]}
+
+
+@BOTH_WAYS
+def test_la_lista_de_un_negocio_solo_trae_sus_cotizaciones(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, _other = two_businesses.seen_from(viewer)
+
+    listed = quotes.list_quotes(session, business_id=own.business_id)  # type: ignore[call-arg]
+
+    assert [quote.number for quote in listed] == NEWEST_FIRST[viewer]
+    assert {quote.business_id for quote in listed} == {own.business_id}
+
+
+@BOTH_WAYS
+def test_una_cotizacion_se_busca_por_su_numero_dentro_del_negocio(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, _other = two_businesses.seen_from(viewer)
+
+    found = [
+        quotes.get_quote(session, number, business_id=own.business_id)  # type: ignore[call-arg]
+        for number in own.quote_numbers
+    ]
+
+    # La n.º 1 de A tiene un id distinto de 1: buscar por id daría la de B.
+    assert [(quote.id, quote.business_id) for quote in found] == [
+        (quote_id, own.business_id) for quote_id in own.quote_ids
+    ]
+
+
+def test_un_numero_que_solo_existe_en_otro_negocio_responde_como_inexistente(
+    session: Session, two_businesses: TwoBusinesses
+) -> None:
+    """Desde A, la n.º 3 de B responde igual que una n.º que no existe en ningún negocio.
+
+    Va en un solo sentido: en `two_businesses`, B tiene las n.º 1 a 3 y A las n.º 1 y 2, así
+    que no hay un número que exista solo en A para pedirlo desde B. El sentido B→A lo cubren
+    las pruebas del número compartido (la n.º 1 existe en los dos).
+    """
+    a, b = two_businesses.a, two_businesses.b
+    assert 3 in b.quote_numbers
+    assert 3 not in a.quote_numbers  # la n.º 3 solo existe en B
+
+    with pytest.raises(quotes.QuoteNotFoundError) as foreign:
+        quotes.get_quote(session, 3, business_id=a.business_id)  # type: ignore[call-arg]
+    with pytest.raises(quotes.QuoteNotFoundError) as missing:
+        quotes.get_quote(session, 99, business_id=a.business_id)  # type: ignore[call-arg]
+
+    # FR-013: ni el tipo ni el mensaje distinguen lo ajeno de lo inexistente.
+    assert str(foreign.value) == str(missing.value)
+
+
+def _add_line(session: Session, two: TwoBusinesses) -> None:
+    quotes.add_line(  # type: ignore[call-arg]
+        session, 3, LineInput(item=_item(two.a), quantity=1), business_id=two.a.business_id
+    )
+
+
+def _update_line(session: Session, two: TwoBusinesses) -> None:
+    quotes.update_line(  # type: ignore[call-arg]
+        session,
+        3,
+        two.b.quote_line_ids[2],
+        LineInput(item=_item(two.a), quantity=5),
+        business_id=two.a.business_id,
+    )
+
+
+def _remove_line(session: Session, two: TwoBusinesses) -> None:
+    quotes.remove_line(  # type: ignore[call-arg]
+        session, 3, two.b.quote_line_ids[2], business_id=two.a.business_id
+    )
+
+
+def _update_delivery(session: Session, two: TwoBusinesses) -> None:
+    quotes.update_delivery(  # type: ignore[call-arg]
+        session, 3, DeliveryInput(address="Calle 1"), business_id=two.a.business_id
+    )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [_add_line, _update_line, _remove_line, _update_delivery],
+    ids=["add_line", "update_line", "remove_line", "update_delivery"],
+)
+def test_no_se_modifica_una_cotizacion_de_otro_negocio(
+    session: Session,
+    two_businesses: TwoBusinesses,
+    operation: Callable[[Session, TwoBusinesses], None],
+) -> None:
+    """Desde A, la n.º 3 (que solo existe en B) responde como inexistente y B queda igual."""
+    b = two_businesses.b
+
+    with pytest.raises(quotes.QuoteNotFoundError):
+        operation(session, two_businesses)
+
+    stored = _stored(session, b.quote_ids[2])
+    assert [(line.id, line.quantity) for line in stored.lines] == [(b.quote_line_ids[2], 1)]
+    assert stored.delivery_address is None
+
+
+@BOTH_WAYS
+def test_una_linea_de_la_cotizacion_con_el_mismo_numero_en_otro_negocio_no_se_toca(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    """La n.º 1 existe en los dos: desde un negocio, la línea de la n.º 1 del otro no existe."""
+    own, other = two_businesses.seen_from(viewer)
+    foreign_line = other.quote_line_ids[0]
+
+    with pytest.raises(quotes.QuoteLineNotFoundError):
+        quotes.update_line(  # type: ignore[call-arg]
+            session,
+            1,
+            foreign_line,
+            LineInput(item=_item(own), quantity=5),
+            business_id=own.business_id,
+        )
+    with pytest.raises(quotes.QuoteLineNotFoundError):
+        quotes.remove_line(session, 1, foreign_line, business_id=own.business_id)  # type: ignore[call-arg]
+
+    stored = _stored(session, other.quote_ids[0])
+    assert [(line.id, line.quantity) for line in stored.lines] == [(foreign_line, 1)]
+
+
+@BOTH_WAYS
+def test_la_entrega_de_un_numero_compartido_solo_cambia_la_del_propio_negocio(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+
+    updated = quotes.update_delivery(  # type: ignore[call-arg]
+        session, 1, DeliveryInput(address="Calle 1"), business_id=own.business_id
+    )
+
+    assert updated.id == own.quote_ids[0]
+    assert _stored(session, own.quote_ids[0]).delivery_address == "Calle 1"
+    assert _stored(session, other.quote_ids[0]).delivery_address is None
+
+
+@BOTH_WAYS
+def test_no_se_cotiza_a_mano_un_item_de_otro_negocio(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+    foreign_item = LineInput(item=_item(other), quantity=1)
+
+    with pytest.raises(quotes.ItemNotQuotableError):
+        quotes.add_line(session, 1, foreign_item, business_id=own.business_id)  # type: ignore[call-arg]
+    with pytest.raises(quotes.ItemNotQuotableError):
+        quotes.update_line(  # type: ignore[call-arg]
+            session, 1, own.quote_line_ids[0], foreign_item, business_id=own.business_id
+        )
+
+    stored = _stored(session, own.quote_ids[0])
+    assert [(line.product_id, line.unit_price) for line in stored.lines] == [
+        (own.torta_id, own.torta_price)
+    ]
+
+
+# PED-112, ciclo 2 (T037): el número se asigna en la transacción que guarda la cotización.
+
+
+def test_si_guardar_la_cotizacion_falla_el_contador_del_negocio_no_avanza(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un guardado fallido no consume número: la siguiente cotización recibe el que seguía.
+
+    La prueba de concurrencia (`test_quote_numbering_postgres.py`) demuestra que la función que
+    asigna el número es atómica, no que el servicio la llame dentro de la transacción que guarda
+    la cotización; esta prueba cubre lo segundo, y sin concurrencia. Las dos hacen falta.
+
+    Sin rojo natural: el ciclo 1 ya asigna el número en la misma transacción. Verificada por
+    mutación el 2026-12-22: con `session.commit()` dentro de `next_quote_number`, tras el
+    `UPDATE`, la prueba falla con `AssertionError: assert 6 == 5` (el contador avanzó aunque la
+    cotización no se guardó).
+    """
+    business = add_business(session, "Negocio con 5", last_quote_number=5)
+    catalog_ref = seed_reference_catalog(session, business_id=business)
+    real_save_quote = quotes_repository.save_quote
+
+    def save_breaking_a_check(db_session: Session, quote: Quote) -> Quote:
+        # Después de asignar el número: un estado fuera del dominio rompe `ck_quote_status`.
+        quote.status = "estado-invalido"
+        return real_save_quote(db_session, quote)
+
+    def coffee() -> ScriptedModel:
+        return _model(line_payload(catalog_ref.cafe_id, None, 1, "un cafe"))
+
+    monkeypatch.setattr(quotes_repository, "save_quote", save_breaking_a_check)
+    with pytest.raises(IntegrityError, match="ck_quote_status"):
+        _quote(session, "un cafe", coffee(), business_id=business)
+    session.rollback()
+    monkeypatch.setattr(quotes_repository, "save_quote", real_save_quote)
+
+    stored = session.get(Business, business)
+    assert stored is not None
+    assert stored.last_quote_number == 5
+    assert _quote(session, "un cafe", coffee(), business_id=business).number == 6

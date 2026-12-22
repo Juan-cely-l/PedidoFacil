@@ -299,7 +299,7 @@ filtran al leer:
 | # | Prueba | Razón esperada del rojo |
 |---|---|---|
 | 3 | `add_variant` sobre un producto de B desde A lanza `ProductNotFoundError` | `Failed: DID NOT RAISE` (busca el producto con `session.get`, sin negocio) |
-| 4 | A puede crear «Torta de chocolate» aunque B la tenga activa | `DuplicateProductError` (la verificación previa busca el nombre en todos los negocios) |
+| 4 | A puede crear «Torta de chocolate» aunque B la tenga activa | **Sin rojo natural**: el verde del ciclo 1 (7a472e0) ya filtra la verificación previa por negocio y el índice único es `(business_id, name_key)`. Queda como regresión del servicio (sin la fixture `two_businesses`, que ya crea el mismo nombre en los dos negocios), verificada por mutación: sin el filtro por negocio en `find_active_product_by_key`, `DuplicateProductError: galleta` |
 | 6 | `quote_message` desde A cotiza con los precios de A | `AssertionError`: la línea toma el ítem o el precio de B (lee todo el catálogo) |
 | 11 | La siembra en A omite solo lo que ya existe **en A** | `AssertionError`: omite productos que solo existen en B (lista todo el catálogo) |
 

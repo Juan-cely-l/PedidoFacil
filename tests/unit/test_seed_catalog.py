@@ -12,7 +12,7 @@ from app.services.seed_catalog import (
     run_seed,
     seed_catalog,
 )
-from tests.doubles import create_test_schema
+from tests.doubles import BOTH_WAYS, add_business, create_test_schema
 
 # Lo que se puede cotizar tras sembrar sobre una base vacía: etiqueta y precio en pesos.
 EXPECTED_ITEMS = {
@@ -204,3 +204,23 @@ def test_run_seed_abre_y_cierra_su_propia_sesion(engine: Engine) -> None:
     assert summary.products_created == DEMO_PRODUCTS
     with Session(engine) as check:
         assert _quotable(check) == EXPECTED_ITEMS
+
+
+# PED-112, ciclo 2 (T035): «ya existe» se decide dentro del negocio (FR-011).
+
+
+@BOTH_WAYS
+def test_sembrar_un_negocio_no_omite_lo_que_solo_existe_en_otro(
+    session: Session, viewer: str
+) -> None:
+    business_b = add_business(session, "Negocio B")
+    business_a = add_business(session, "Negocio A")
+    own, other = (business_a, business_b) if viewer == "a" else (business_b, business_a)
+    create_product(session, ProductInput(name="Pan francés", price=1_000), business_id=other)
+
+    summary = seed_catalog(session, business_id=own)
+
+    assert (summary.products_created, summary.products_skipped) == (DEMO_PRODUCTS, 0)
+    own_names = session.exec(select(Product.name).where(Product.business_id == own)).all()
+    assert "Pan francés" in own_names
+    assert len(own_names) == DEMO_PRODUCTS

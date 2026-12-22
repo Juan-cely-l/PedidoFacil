@@ -1,7 +1,7 @@
 """Servicio del catálogo sobre SQLite en memoria (contracts/catalog-service.md)."""
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models.catalog import Product, ProductInput, ProductVariant, VariantInput
 from app.repositories import catalog as catalog_repository
@@ -11,7 +11,7 @@ from app.services.catalog import (
     DuplicateVariantError,
     ProductNotFoundError,
 )
-from tests.doubles import add_business
+from tests.doubles import BOTH_WAYS, TwoBusinesses, add_business
 
 
 def product_input(
@@ -298,3 +298,123 @@ def test_crear_producto_y_variante_los_registra_en_el_negocio_indicado(session: 
 
     assert product.business_id == business
     assert variant.business_id == business
+
+
+# PED-112, ciclo 2 (T033): las lecturas del catálogo se limitan al negocio (FR-011, FR-013).
+# Cada prueba va en los dos sentidos: A no ve lo de B y B no ve lo de A.
+
+# Lo que cada negocio de `two_businesses` tiene activo, por nombre y con su precio cotizable.
+ACTIVE_NAMES = {
+    "a": ["Café", "Torta de chocolate"],
+    "b": ["Pan de bono grande", "Pandebono", "Torta de chocolate"],
+}
+QUOTABLE = {
+    "a": {("Café", 3500), ("Torta de chocolate — Tamaño: Mediana", 45000)},
+    "b": {
+        ("Pan de bono grande", 4000),
+        ("Pandebono", 2200),
+        ("Torta de chocolate — Tamaño: Mediana", 52000),
+    },
+}
+
+
+@BOTH_WAYS
+def test_la_lista_de_productos_de_un_negocio_no_trae_los_de_otro(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, _other = two_businesses.seen_from(viewer)
+
+    products = catalog.list_products(session, business_id=own.business_id)  # type: ignore[call-arg]
+
+    assert [product.name for product in products] == ACTIVE_NAMES[viewer]
+    assert {product.business_id for product in products} == {own.business_id}
+
+
+@BOTH_WAYS
+def test_la_lista_con_inactivos_tampoco_trae_los_de_otro(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+    for side in (own, other):
+        product = session.get(Product, side.own_product_id)
+        assert product is not None
+        deactivate(session, product)
+
+    products = catalog.list_products(  # type: ignore[call-arg]
+        session, business_id=own.business_id, include_inactive=True
+    )
+
+    assert sorted(product.name for product in products) == sorted(ACTIVE_NAMES[viewer])
+    assert [product.is_active for product in products if product.id == own.own_product_id] == [
+        False
+    ]
+    assert {product.business_id for product in products} == {own.business_id}
+
+
+@BOTH_WAYS
+def test_un_producto_de_otro_negocio_responde_como_inexistente(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+
+    found = catalog.get_product(session, own.torta_id, business_id=own.business_id)  # type: ignore[call-arg]
+
+    assert (found.id, found.price) == (own.torta_id, own.torta_price)
+    with pytest.raises(ProductNotFoundError):
+        catalog.get_product(session, other.torta_id, business_id=own.business_id)  # type: ignore[call-arg]
+
+
+@BOTH_WAYS
+def test_no_se_agrega_una_variante_a_un_producto_de_otro_negocio(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+
+    with pytest.raises(ProductNotFoundError):
+        catalog.add_variant(
+            session,
+            other.torta_id,
+            variant_input("tamano", "Grande"),
+            business_id=own.business_id,
+        )
+
+    variants = session.exec(
+        select(ProductVariant).where(ProductVariant.product_id == other.torta_id)
+    ).all()
+    assert [variant.value for variant in variants] == ["Mediana"]
+
+
+def test_el_mismo_nombre_activo_se_crea_en_dos_negocios(session: Session) -> None:
+    """La unicidad del nombre entre activos se verifica dentro de cada negocio (FR-004).
+
+    Sin rojo natural; lo cubrió el verde del ciclo 1 (7a472e0). Queda como regresión del
+    servicio: `test_el_mismo_nombre_activo_se_permite_en_dos_negocios_y_no_en_uno` prueba el
+    índice de la base, no la verificación previa de `create_product`. No usa `two_businesses`,
+    que ya crea «Torta de chocolate» en los dos negocios: con esa fixture, una mutación la
+    detectaría la preparación y no esta prueba.
+
+    Verificada por mutación el 2026-12-22: sin el filtro por `business_id` en
+    `find_active_product_by_key`, falla con
+    `app.services.catalog.DuplicateProductError: galleta`.
+    """
+    business_b = add_business(session, "Negocio B")
+    business_a = add_business(session, "Negocio A")
+
+    in_b = catalog.create_product(session, product_input("Galleta"), business_id=business_b)
+    in_a = catalog.create_product(session, product_input("Galleta"), business_id=business_a)
+
+    assert in_a.id != in_b.id
+    assert (in_a.business_id, in_b.business_id) == (business_a, business_b)
+
+
+@BOTH_WAYS
+def test_lo_cotizable_de_un_negocio_no_trae_items_ni_precios_de_otro(
+    session: Session, two_businesses: TwoBusinesses, viewer: str
+) -> None:
+    own, other = two_businesses.seen_from(viewer)
+
+    items = catalog.list_quotable_items(session, business_id=own.business_id)  # type: ignore[call-arg]
+
+    assert {(item.label, item.unit_price) for item in items} == QUOTABLE[viewer]
+    assert other.torta_id not in {item.product_id for item in items}
+    assert other.own_product_id not in {item.product_id for item in items}

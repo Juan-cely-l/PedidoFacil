@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, NoReturn
 
 import httpx2  # el cliente HTTP de TestClient (llega con fastapi[standard])
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 from itsdangerous import BadSignature, TimestampSigner
@@ -303,6 +304,41 @@ def seed_reference_catalog(session: Session, *, business_id: int = 1) -> Referen
         grande_id=_id(grande.id),
         cafe_id=_id(cafe.id),
     )
+
+
+@dataclass(frozen=True)
+class BusinessFixture:
+    """Lo que la fixture `two_businesses` dejó en un negocio (PED-112, ciclo 2).
+
+    `quote_ids` y `quote_numbers` van en el orden de creación: la n.º `quote_numbers[i]` tiene
+    el `id` `quote_ids[i]`. `quote_line_ids[i]` es la única línea de esa cotización.
+    """
+
+    business_id: int
+    torta_id: int
+    torta_variant_id: int
+    torta_price: int
+    own_product_id: int
+    own_product_name: str
+    quote_ids: tuple[int, ...]
+    quote_numbers: tuple[int, ...]
+    quote_line_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class TwoBusinesses:
+    """Los negocios A y B de las pruebas de aislamiento del ciclo 2."""
+
+    a: BusinessFixture
+    b: BusinessFixture
+
+    def seen_from(self, viewer: str) -> tuple[BusinessFixture, BusinessFixture]:
+        """(el negocio que actúa, el otro), para probar el aislamiento en los dos sentidos."""
+        return (self.a, self.b) if viewer == "a" else (self.b, self.a)
+
+
+# Las pruebas de aislamiento se ejecutan desde A y desde B: ninguno ve lo del otro.
+BOTH_WAYS = pytest.mark.parametrize("viewer", ["a", "b"], ids=["A_no_ve_B", "B_no_ve_A"])
 
 
 def _id(value: int | None) -> int:
