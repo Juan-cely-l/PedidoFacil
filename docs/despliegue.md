@@ -232,6 +232,41 @@ El job `deploy` de `.github/workflows/ci.yml` solo corre en `push` a `main` y de
 3. `GET <PRODUCTION_URL>/health` responde `200` con `"status": "ok"`, el estado de la base de datos y el commit desplegado.
 4. En una ventana privada, `<PRODUCTION_URL>/productos` redirige a `/login`. Al entrar con el correo del dueño se ve el catálogo. Con una cuenta de Google que no está en `OWNER_EMAILS` se ve el rechazo, sin sesión.
 
+## Despliegue de PED-112 (datos por negocio)
+
+PED-112 trae la migración `281a92525a72`: crea la tabla `business`, agrega `business_id` a las
+cuatro tablas de datos y el número de cotización por negocio, y asigna todo lo existente al
+negocio 1. Corre sola, con `alembic upgrade head` en el Start Command, en el primer despliegue
+después de integrar el PR. Su verificación contra una copia de producción está en
+`specs/006-aislamiento-entre-negocios/quickstart.md` («Evidencia (2026-12-18)»).
+
+Antes de integrar:
+
+1. **Crear una rama de respaldo de producción en Neon**, a partir de la rama de producción y con
+   la fecha en el nombre. Es el camino de vuelta si hay que recuperar datos.
+2. **Desplegar sin tráfico**: con el bot y la web sin uso. Render despliega sin cortar el
+   servicio: la instancia anterior sigue recibiendo todo el tráfico mientras arranca la nueva
+   (https://render.com/docs/deploys, consultado el 2026-12-22). Si la versión anterior atiende
+   una escritura después de que la migración confirmó, esa escritura no conoce `business_id` ni
+   `number` y falla por `NOT NULL`: se pierde esa escritura, no los datos ya guardados.
+
+Si la migración falla, el despliegue falla entero: si un comando falla, el despliegue falla, los
+comandos siguientes no corren y el servicio sigue con su último despliegue exitoso
+(https://render.com/docs/deploys, consultado el 2026-12-22). El `&&` del Start Command impide
+arrancar la versión nueva, y el esquema queda como estaba porque la migración corre en una sola
+transacción. En el plan Free, Render apaga el servicio tras 15 minutos sin tráfico y puede
+reiniciarlo en cualquier momento (https://render.com/docs/free, consultado el 2026-12-22); al
+volver arranca el último despliegue exitoso, así que tampoco queda corriendo una versión rota.
+
+Después: `/health` con el commit esperado, y en `/cotizaciones` las cotizaciones existentes con
+su mismo número.
+
+**Revertir la migración** (`alembic downgrade 614686bd97d9`) solo funciona con un único negocio:
+con más de uno se niega antes de tocar nada, porque quitar `business_id` mezclaría los datos de
+todos. El `downgrade` se ejecuta con el código de PED-112, que es el que tiene esta revisión, y
+**antes** del rollback de Render: la versión anterior no conoce la revisión `281a92525a72` y no
+podría revertirla. Con varios negocios, la recuperación es la rama de respaldo.
+
 ## Recuperación (rollback)
 
 | Situación | Acción | Efecto |
