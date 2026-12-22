@@ -81,8 +81,11 @@ def test_listar_productos_ordena_por_nombre_y_oculta_inactivos(session: Session)
     session.add(inactive)
     session.commit()
 
-    active_names = [product.name for product in catalog.list_products(session)]
-    all_names = [product.name for product in catalog.list_products(session, include_inactive=True)]
+    active_names = [product.name for product in catalog.list_products(session, business_id=1)]
+    all_names = [
+        product.name
+        for product in catalog.list_products(session, include_inactive=True, business_id=1)
+    ]
 
     assert active_names == ["Arequipe", "brownie", "torta"]
     assert all_names == ["Arequipe", "Bocadillo", "brownie", "torta"]
@@ -92,12 +95,12 @@ def test_obtener_producto_existente(session: Session) -> None:
     created = catalog.create_product(session, product_input("Brownie"), business_id=1)
     assert created.id is not None
 
-    assert catalog.get_product(session, created.id).name == "Brownie"
+    assert catalog.get_product(session, created.id, business_id=1).name == "Brownie"
 
 
 def test_obtener_producto_inexistente_falla(session: Session) -> None:
     with pytest.raises(ProductNotFoundError):
-        catalog.get_product(session, 999)
+        catalog.get_product(session, 999, business_id=1)
 
 
 def test_guardados_simultaneos_con_el_mismo_nombre_los_frena_la_base(
@@ -113,7 +116,9 @@ def test_guardados_simultaneos_con_el_mismo_nombre_los_frena_la_base(
         catalog.create_product(session, product_input("Brownie"), business_id=1)
 
     # Tras el rollback la sesión sigue usable.
-    assert [product.name for product in catalog.list_products(session)] == ["Brownie"]
+    assert [product.name for product in catalog.list_products(session, business_id=1)] == [
+        "Brownie"
+    ]
 
 
 # Variantes y fuente de precios (T020)
@@ -219,13 +224,13 @@ def test_variantes_simultaneas_iguales_las_frena_la_base(
         )
 
     # Tras el rollback la sesión sigue usable.
-    assert catalog.get_product(session, product_id(coffee)).name == "Café"
+    assert catalog.get_product(session, product_id(coffee), business_id=1).name == "Café"
 
 
 def test_cotizables_producto_sin_variantes_se_cotiza_con_su_precio(session: Session) -> None:
     brownie = create(session, "Brownie", price="5.000")
 
-    items = catalog.list_quotable_items(session)
+    items = catalog.list_quotable_items(session, business_id=1)
 
     assert [(i.product_id, i.variant_id, i.label, i.unit_price) for i in items] == [
         (brownie.id, None, "Brownie", 5000)
@@ -243,7 +248,7 @@ def test_cotizables_producto_con_variantes_se_cotiza_solo_por_variante(
         session, product_id(coffee), variant_input("peso", "500 g", "32.000"), business_id=1
     )
 
-    items = catalog.list_quotable_items(session)
+    items = catalog.list_quotable_items(session, business_id=1)
 
     assert [(i.product_id, i.variant_id, i.label, i.unit_price) for i in items] == [
         (coffee.id, small.id, "Café — Peso: 250 g", 18000),
@@ -275,7 +280,7 @@ def test_cotizables_excluyen_inactivos_y_ordenan_por_etiqueta(session: Session) 
 
     create(session, "Brownie", price="5.000")
 
-    labels = [(i.label, i.unit_price) for i in catalog.list_quotable_items(session)]
+    labels = [(i.label, i.unit_price) for i in catalog.list_quotable_items(session, business_id=1)]
 
     assert labels == [
         ("Brownie", 5000),
@@ -324,7 +329,7 @@ def test_la_lista_de_productos_de_un_negocio_no_trae_los_de_otro(
 ) -> None:
     own, _other = two_businesses.seen_from(viewer)
 
-    products = catalog.list_products(session, business_id=own.business_id)  # type: ignore[call-arg]
+    products = catalog.list_products(session, business_id=own.business_id)
 
     assert [product.name for product in products] == ACTIVE_NAMES[viewer]
     assert {product.business_id for product in products} == {own.business_id}
@@ -340,9 +345,7 @@ def test_la_lista_con_inactivos_tampoco_trae_los_de_otro(
         assert product is not None
         deactivate(session, product)
 
-    products = catalog.list_products(  # type: ignore[call-arg]
-        session, business_id=own.business_id, include_inactive=True
-    )
+    products = catalog.list_products(session, business_id=own.business_id, include_inactive=True)
 
     assert sorted(product.name for product in products) == sorted(ACTIVE_NAMES[viewer])
     assert [product.is_active for product in products if product.id == own.own_product_id] == [
@@ -357,11 +360,11 @@ def test_un_producto_de_otro_negocio_responde_como_inexistente(
 ) -> None:
     own, other = two_businesses.seen_from(viewer)
 
-    found = catalog.get_product(session, own.torta_id, business_id=own.business_id)  # type: ignore[call-arg]
+    found = catalog.get_product(session, own.torta_id, business_id=own.business_id)
 
     assert (found.id, found.price) == (own.torta_id, own.torta_price)
     with pytest.raises(ProductNotFoundError):
-        catalog.get_product(session, other.torta_id, business_id=own.business_id)  # type: ignore[call-arg]
+        catalog.get_product(session, other.torta_id, business_id=own.business_id)
 
 
 @BOTH_WAYS
@@ -413,7 +416,7 @@ def test_lo_cotizable_de_un_negocio_no_trae_items_ni_precios_de_otro(
 ) -> None:
     own, other = two_businesses.seen_from(viewer)
 
-    items = catalog.list_quotable_items(session, business_id=own.business_id)  # type: ignore[call-arg]
+    items = catalog.list_quotable_items(session, business_id=own.business_id)
 
     assert {(item.label, item.unit_price) for item in items} == QUOTABLE[viewer]
     assert other.torta_id not in {item.product_id for item in items}

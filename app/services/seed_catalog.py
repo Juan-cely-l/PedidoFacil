@@ -81,10 +81,13 @@ def seed_catalog(
 
     Un producto existente (activo o no) se omite. Solo si tiene al menos una variante activa
     recibe las que le faltan: darle variantes a uno que no tiene cambiaría cómo se cotiza (R10).
-    Una variante existente, activa o no, se omite.
+    Una variante existente, activa o no, se omite. «Existente» es siempre dentro del negocio.
     """
     # Activos al final: ante un nombre repetido entre desactivados, gana el activo.
-    loaded = sorted(list_products(session, include_inactive=True), key=lambda p: p.is_active)
+    loaded = sorted(
+        list_products(session, business_id=business_id, include_inactive=True),
+        key=lambda p: p.is_active,
+    )
     existing = {product.name_key: product for product in loaded}
 
     products_created = products_skipped = variants_created = variants_skipped = 0

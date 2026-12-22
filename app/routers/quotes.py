@@ -73,19 +73,20 @@ def _new_form(
 
 
 @router.get("", response_class=HTMLResponse)
-def list_quotes(request: Request, session: SessionDep) -> HTMLResponse:
-    """Cotizaciones de la más reciente a la más antigua, con su total y pendientes."""
+def list_quotes(request: Request, session: SessionDep, business_id: BusinessIdDep) -> HTMLResponse:
+    """Cotizaciones del negocio de la más reciente a la más antigua, con su total y pendientes."""
     rows: list[dict[str, Any]] = [
         {"quote": quote, "total": quotes.quote_total(quote), "pending": quotes.pending_count(quote)}
-        for quote in quotes.list_quotes(session)
+        for quote in quotes.list_quotes(session, business_id=business_id)
     ]
     return templates.TemplateResponse(request, "quotes/list.html", {"rows": rows})
 
 
 @router.get("/nueva", response_class=HTMLResponse)
-def new_quote(request: Request, session: SessionDep) -> HTMLResponse:
+def new_quote(request: Request, session: SessionDep, business_id: BusinessIdDep) -> HTMLResponse:
     """Formulario para pegar el mensaje, o el aviso de crear productos primero."""
-    return _new_form(request, has_items=bool(list_quotable_items(session)))
+    has_items = bool(list_quotable_items(session, business_id=business_id))
+    return _new_form(request, has_items=has_items)
 
 
 @router.post(
@@ -135,26 +136,27 @@ async def create_quote(  # noqa: PLR0913, PLR0917  (cada dependencia es un pará
         )
     except quotes.NothingToQuoteError:
         return _new_form(request, has_items=False, status_code=status.HTTP_409_CONFLICT)
-    return RedirectResponse(
-        request.app.url_path_for("quote_detail", quote_id=quote.id),
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return _to_detail(request, quote.number)
 
 
 @router.get(
-    "/{quote_id}",
+    "/{quote_number}",
     name="quote_detail",
     response_class=HTMLResponse,
     responses={status.HTTP_404_NOT_FOUND: {"description": QUOTE_NOT_FOUND_MESSAGE}},
 )
-def quote_detail(request: Request, session: SessionDep, quote_id: int) -> HTMLResponse:
+def quote_detail(
+    request: Request, session: SessionDep, business_id: BusinessIdDep, quote_number: int
+) -> HTMLResponse:
     """Borrador con sus líneas, precios del catálogo, total y datos de entrega."""
-    return _detail(request, session, _get_quote_or_404(session, quote_id))
+    quote = _get_quote_or_404(session, quote_number, business_id=business_id)
+    return _detail(request, session, quote, business_id=business_id)
 
 
-def _get_quote_or_404(session: Session, quote_id: int) -> Quote:
+def _get_quote_or_404(session: Session, quote_number: int, *, business_id: int) -> Quote:
+    """La cotización n.º `quote_number` del negocio; una de otro negocio da 404 (FR-013)."""
     try:
-        return quotes.get_quote(session, quote_id)
+        return quotes.get_quote(session, quote_number, business_id=business_id)
     except quotes.QuoteNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, QUOTE_NOT_FOUND_MESSAGE) from error
 
@@ -164,6 +166,7 @@ def _detail(  # noqa: PLR0913  (cada formulario de la página conserva lo escrit
     session: Session,
     quote: Quote,
     *,
+    business_id: int,
     form: dict[str, str] | None = None,
     errors: dict[str, str] | None = None,
     line_forms: dict[int, dict[str, str]] | None = None,
@@ -172,7 +175,7 @@ def _detail(  # noqa: PLR0913  (cada formulario de la página conserva lo escrit
     delivery_errors: dict[str, str] | None = None,
 ) -> HTMLResponse:
     """El detalle; con errores en cualquier formulario, responde 422 y conserva lo escrito."""
-    items = list_quotable_items(session)
+    items = list_quotable_items(session, business_id=business_id)
     # Nombre del producto de una línea sin presentación (escenario 2.2), desde el catálogo.
     names = {item.product_id: item.label.partition(" — ")[0] for item in items}
     lines = [
@@ -236,7 +239,7 @@ def _field_errors(error: ValidationError, messages: dict[str, str]) -> dict[str,
 
 
 @router.post(
-    "/{quote_id}/lineas",
+    "/{quote_number}/lineas",
     response_class=HTMLResponse,
     status_code=status.HTTP_303_SEE_OTHER,
     responses={
@@ -244,31 +247,32 @@ def _field_errors(error: ValidationError, messages: dict[str, str]) -> dict[str,
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "Línea inválida"},
     },
 )
-def add_line(
+def add_line(  # noqa: PLR0913, PLR0917  (la ruta, el negocio y los dos campos del formulario)
     request: Request,
     session: SessionDep,
-    quote_id: int,
+    business_id: BusinessIdDep,
+    quote_number: int,
     item: Annotated[str, Form()] = "",
     quantity: Annotated[str, Form()] = "",
 ) -> Response:
     """Agrega una línea a mano, con el precio del catálogo, y redirige al detalle."""
-    quote = _get_quote_or_404(session, quote_id)
+    quote = _get_quote_or_404(session, quote_number, business_id=business_id)
     form = {"item": item, "quantity": quantity}
     try:
-        quotes.add_line(session, quote_id, LineInput.model_validate(form))
+        quotes.add_line(
+            session, quote_number, LineInput.model_validate(form), business_id=business_id
+        )
     except ValidationError as error:
-        return _detail(request, session, quote, form=form, errors=_field_errors(error, LINE_ERRORS))
+        errors = _field_errors(error, LINE_ERRORS)
+        return _detail(request, session, quote, business_id=business_id, form=form, errors=errors)
     except quotes.ItemNotQuotableError:
         errors = {"item": LINE_ERRORS["item"]}
-        return _detail(request, session, quote, form=form, errors=errors)
-    return RedirectResponse(
-        request.app.url_path_for("quote_detail", quote_id=quote_id),
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+        return _detail(request, session, quote, business_id=business_id, form=form, errors=errors)
+    return _to_detail(request, quote_number)
 
 
 @router.post(
-    "/{quote_id}/lineas/{line_id}",
+    "/{quote_number}/lineas/{line_id}",
     response_class=HTMLResponse,
     status_code=status.HTTP_303_SEE_OTHER,
     responses={
@@ -276,27 +280,37 @@ def add_line(
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "Línea inválida"},
     },
 )
-def update_line(  # noqa: PLR0913, PLR0917  (la ruta y los dos campos del formulario)
+def update_line(  # noqa: PLR0913, PLR0917  (la ruta, el negocio y los dos campos del formulario)
     request: Request,
     session: SessionDep,
-    quote_id: int,
+    business_id: BusinessIdDep,
+    quote_number: int,
     line_id: int,
     item: Annotated[str, Form()] = "",
     quantity: Annotated[str, Form()] = "",
 ) -> Response:
     """Corrige el ítem o la cantidad de una línea y redirige al detalle."""
-    quote = _get_quote_or_404(session, quote_id)
+    quote = _get_quote_or_404(session, quote_number, business_id=business_id)
     form = {"item": item, "quantity": quantity}
     try:
-        quotes.update_line(session, quote_id, line_id, LineInput.model_validate(form))
+        quotes.update_line(
+            session,
+            quote_number,
+            line_id,
+            LineInput.model_validate(form),
+            business_id=business_id,
+        )
     except quotes.QuoteLineNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, LINE_NOT_FOUND_MESSAGE) from error
     except ValidationError as error:
         errors = _field_errors(error, LINE_ERRORS)
-        return _line_error(request, session, quote, line_id, form, errors)
+        return _line_error(request, session, quote, line_id, form, errors, business_id=business_id)
     except quotes.ItemNotQuotableError:
-        return _line_error(request, session, quote, line_id, form, {"item": LINE_ERRORS["item"]})
-    return _to_detail(request, quote_id)
+        item_error = {"item": LINE_ERRORS["item"]}
+        return _line_error(
+            request, session, quote, line_id, form, item_error, business_id=business_id
+        )
+    return _to_detail(request, quote_number)
 
 
 def _line_error(  # noqa: PLR0913, PLR0917  (la línea, lo escrito y sus errores)
@@ -306,31 +320,44 @@ def _line_error(  # noqa: PLR0913, PLR0917  (la línea, lo escrito y sus errores
     line_id: int,
     form: dict[str, str],
     errors: dict[str, str],
+    *,
+    business_id: int,
 ) -> HTMLResponse:
     session.refresh(quote)  # la línea no cambió: se muestra como está guardada
     return _detail(
-        request, session, quote, line_forms={line_id: form}, line_errors={line_id: errors}
+        request,
+        session,
+        quote,
+        business_id=business_id,
+        line_forms={line_id: form},
+        line_errors={line_id: errors},
     )
 
 
 @router.post(
-    "/{quote_id}/lineas/{line_id}/eliminar",
+    "/{quote_number}/lineas/{line_id}/eliminar",
     response_class=HTMLResponse,
     status_code=status.HTTP_303_SEE_OTHER,
     responses={status.HTTP_404_NOT_FOUND: {"description": "La cotización o la línea no existen"}},
 )
-def remove_line(request: Request, session: SessionDep, quote_id: int, line_id: int) -> Response:
+def remove_line(
+    request: Request,
+    session: SessionDep,
+    business_id: BusinessIdDep,
+    quote_number: int,
+    line_id: int,
+) -> Response:
     """Elimina una línea y redirige al detalle."""
-    _get_quote_or_404(session, quote_id)
+    _get_quote_or_404(session, quote_number, business_id=business_id)
     try:
-        quotes.remove_line(session, quote_id, line_id)
+        quotes.remove_line(session, quote_number, line_id, business_id=business_id)
     except quotes.QuoteLineNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, LINE_NOT_FOUND_MESSAGE) from error
-    return _to_detail(request, quote_id)
+    return _to_detail(request, quote_number)
 
 
 @router.post(
-    "/{quote_id}/entrega",
+    "/{quote_number}/entrega",
     response_class=HTMLResponse,
     status_code=status.HTTP_303_SEE_OTHER,
     responses={
@@ -338,29 +365,37 @@ def remove_line(request: Request, session: SessionDep, quote_id: int, line_id: i
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "Entrega inválida"},
     },
 )
-def update_delivery(  # noqa: PLR0913, PLR0917  (los cuatro campos del formulario)
+def update_delivery(  # noqa: PLR0913, PLR0917  (la ruta, el negocio y los cuatro campos)
     request: Request,
     session: SessionDep,
-    quote_id: int,
+    business_id: BusinessIdDep,
+    quote_number: int,
     date: Annotated[str, Form()] = "",
     time: Annotated[str, Form()] = "",
     mode: Annotated[str, Form()] = "",
     address: Annotated[str, Form()] = "",
 ) -> Response:
     """Guarda la entrega y redirige al detalle; quita las marcas «por confirmar»."""
-    quote = _get_quote_or_404(session, quote_id)
+    quote = _get_quote_or_404(session, quote_number, business_id=business_id)
     form = {"date": date, "time": time, "mode": mode, "address": address}
     try:
         data = DeliveryInput.model_validate(form)
     except ValidationError as error:
         errors = _field_errors(error, DELIVERY_ERRORS)
-        return _detail(request, session, quote, delivery_form=form, delivery_errors=errors)
-    quotes.update_delivery(session, quote_id, data)
-    return _to_detail(request, quote_id)
+        return _detail(
+            request,
+            session,
+            quote,
+            business_id=business_id,
+            delivery_form=form,
+            delivery_errors=errors,
+        )
+    quotes.update_delivery(session, quote_number, data, business_id=business_id)
+    return _to_detail(request, quote_number)
 
 
-def _to_detail(request: Request, quote_id: int) -> RedirectResponse:
+def _to_detail(request: Request, quote_number: int) -> RedirectResponse:
     return RedirectResponse(
-        request.app.url_path_for("quote_detail", quote_id=quote_id),
+        request.app.url_path_for("quote_detail", quote_number=quote_number),
         status_code=status.HTTP_303_SEE_OTHER,
     )

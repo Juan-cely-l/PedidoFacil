@@ -127,17 +127,18 @@ class _Reply:
             return start_text()
         # Sesión propia: la de la petición ya se cerró cuando corre esta tarea.
         with Session(self.engine) as session:
-            return catalog_text(list_quotable_items(session))
+            return catalog_text(list_quotable_items(session, business_id=provisional_business_id()))
 
     async def _quote(self, text: str, username: str | None) -> tuple[str, str | None]:
         """Cotiza con el servicio de HU-08, igual que la web; devuelve la respuesta y el aviso."""
         now = datetime.datetime.now(datetime.UTC)
+        business_id = provisional_business_id()
         with Session(self.engine) as session:
             try:
                 quote = await quotes.quote_message(
                     session,
                     text,
-                    business_id=provisional_business_id(),
+                    business_id=business_id,
                     extractor=self.extractor,
                     timeout_seconds=self.settings.ai_timeout_seconds,
                     today=now.astimezone(COLOMBIA).date(),
@@ -147,7 +148,7 @@ class _Reply:
                 return TOO_LONG_TEXT, None
             except quotes.NothingToQuoteError:
                 return EMPTY_CATALOG_TEXT, None
-            reply = quote_reply(quote, list_quotable_items(session))
+            reply = quote_reply(quote, list_quotable_items(session, business_id=business_id))
             notice = owner_notice(
                 quote, self.settings.public_base_url or "", customer_username=username
             )

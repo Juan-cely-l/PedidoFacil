@@ -36,14 +36,22 @@ def next_quote_number(session: Session, *, business_id: int) -> int:
     return number
 
 
-def get_quote(session: Session, quote_id: int) -> Quote | None:
-    """Busca una cotización por id; sus líneas se cargan en orden de posición."""
-    return session.get(Quote, quote_id)
+def get_quote_by_number(session: Session, quote_number: int, *, business_id: int) -> Quote | None:
+    """Busca una cotización por su número dentro del negocio (FR-005); sus líneas se cargan en
+    orden de posición. Una de otro negocio no se encuentra (FR-013)."""
+    statement = select(Quote).where(
+        col(Quote.business_id) == business_id, col(Quote.number) == quote_number
+    )
+    return session.exec(statement).first()
 
 
-def list_quotes(session: Session) -> list[Quote]:
-    """Cotizaciones de la más reciente a la más antigua."""
-    statement = select(Quote).order_by(col(Quote.created_at).desc(), col(Quote.id).desc())
+def list_quotes(session: Session, *, business_id: int) -> list[Quote]:
+    """Cotizaciones del negocio, de la más reciente a la más antigua."""
+    statement = (
+        select(Quote)
+        .where(col(Quote.business_id) == business_id)
+        .order_by(col(Quote.created_at).desc(), col(Quote.id).desc())
+    )
     return list(session.exec(statement).all())
 
 

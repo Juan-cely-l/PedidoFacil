@@ -42,7 +42,7 @@ DEMO_VARIANTS = 14
 
 
 def _quotable(session: Session) -> set[tuple[str, int]]:
-    return {(item.label, item.unit_price) for item in list_quotable_items(session)}
+    return {(item.label, item.unit_price) for item in list_quotable_items(session, business_id=1)}
 
 
 def _rows(session: Session) -> tuple[int, int]:

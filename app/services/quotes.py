@@ -180,7 +180,7 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     if len(text) > MESSAGE_MAX_LENGTH:
         raise MessageTooLongError
     # Una sola lectura del catálogo: la misma lista arma el mensaje a la IA y valida su salida.
-    items = list_quotable_items(session)
+    items = list_quotable_items(session, business_id=business_id)
     if not items:
         raise NothingToQuoteError
     outcome, duration_ms = AiOutcome.DISABLED, None
@@ -267,17 +267,20 @@ def _elapsed_ms(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
 
 
-def get_quote(session: Session, quote_id: int) -> Quote:
-    """Devuelve la cotización con sus líneas."""
-    quote = repository.get_quote(session, quote_id)
+def get_quote(session: Session, quote_number: int, *, business_id: int) -> Quote:
+    """Devuelve la cotización n.º `quote_number` del negocio, con sus líneas.
+
+    Una cotización de otro negocio responde igual que una inexistente (FR-013).
+    """
+    quote = repository.get_quote_by_number(session, quote_number, business_id=business_id)
     if quote is None:
         raise QuoteNotFoundError
     return quote
 
 
-def list_quotes(session: Session) -> list[Quote]:
-    """Cotizaciones de la más reciente a la más antigua."""
-    return repository.list_quotes(session)
+def list_quotes(session: Session, *, business_id: int) -> list[Quote]:
+    """Cotizaciones del negocio, de la más reciente a la más antigua."""
+    return repository.list_quotes(session, business_id=business_id)
 
 
 def line_subtotal(line: QuoteLine) -> int | None:
@@ -300,13 +303,16 @@ def pending_count(quote: Quote) -> int:
     return sum(1 for line in quote.lines if line.status == LineStatus.POR_REVISAR)
 
 
-def add_line(session: Session, quote_id: int, data: LineInput) -> QuoteLine:
-    """Agrega a mano una línea lista, con la etiqueta y el precio vigentes del catálogo."""
-    quote = get_quote(session, quote_id)
-    item = _quotable(session, data.item)
+def add_line(
+    session: Session, quote_number: int, data: LineInput, *, business_id: int
+) -> QuoteLine:
+    """Agrega a mano una línea lista, con la etiqueta y el precio vigentes del catálogo del
+    negocio."""
+    quote = get_quote(session, quote_number, business_id=business_id)
+    item = _quotable(session, data.item, business_id=business_id)
     line = QuoteLine(
-        business_id=quote.business_id,
-        quote_id=quote_id,
+        business_id=business_id,
+        quote_id=_saved_id(quote.id),
         position=max((line.position for line in quote.lines), default=0) + 1,
         status=LineStatus.LISTA,
         product_id=item.product_id,
@@ -325,17 +331,19 @@ def item_key(item: QuotableItem) -> str:
     )
 
 
-def update_line(session: Session, quote_id: int, line_id: int, data: LineInput) -> QuoteLine:
+def update_line(
+    session: Session, quote_number: int, line_id: int, data: LineInput, *, business_id: int
+) -> QuoteLine:
     """Cambia el ítem o la cantidad de una línea; el precio sale del catálogo (R9).
 
     Con el mismo ítem, solo cambia la cantidad y la línea conserva su precio (FR-015), aunque el
     catálogo haya cambiado o el ítem ya no se venda. Con otro ítem, o al resolver una línea
     «Por revisar», copia la etiqueta y el precio vigentes. Guardar confirma la cantidad.
     """
-    line = _line_of(get_quote(session, quote_id), line_id)
+    line = _line_of(get_quote(session, quote_number, business_id=business_id), line_id)
     same_item = line.status == LineStatus.LISTA and data.item == _line_key(line)
     if not same_item:
-        item = _quotable(session, data.item)
+        item = _quotable(session, data.item, business_id=business_id)
         line.status = LineStatus.LISTA
         line.review_reason = None
         line.product_id, line.variant_id = item.product_id, item.variant_id
@@ -345,20 +353,30 @@ def update_line(session: Session, quote_id: int, line_id: int, data: LineInput) 
     return repository.save_line(session, line)
 
 
-def remove_line(session: Session, quote_id: int, line_id: int) -> None:
+def remove_line(session: Session, quote_number: int, line_id: int, *, business_id: int) -> None:
     """Quita una línea de la cotización. Las demás conservan su posición."""
-    repository.delete_line(session, _line_of(get_quote(session, quote_id), line_id))
+    quote = get_quote(session, quote_number, business_id=business_id)
+    repository.delete_line(session, _line_of(quote, line_id))
 
 
-def update_delivery(session: Session, quote_id: int, data: DeliveryInput) -> Quote:
+def update_delivery(
+    session: Session, quote_number: int, data: DeliveryInput, *, business_id: int
+) -> Quote:
     """Guarda la entrega que corrigió el dueño y quita las tres marcas «por confirmar»."""
-    quote = get_quote(session, quote_id)
+    quote = get_quote(session, quote_number, business_id=business_id)
     quote.delivery_date, quote.delivery_time = data.parsed_date, data.parsed_time
     quote.delivery_mode, quote.delivery_address = data.parsed_mode, data.parsed_address
     quote.delivery_date_needs_review = False
     quote.delivery_time_needs_review = False
     quote.delivery_mode_needs_review = False
     return repository.save_quote(session, quote)
+
+
+def _saved_id(value: int | None) -> int:
+    """Id de un registro leído de la base (siempre lo tiene)."""
+    if value is None:  # pragma: no cover - imposible en una cotización guardada
+        raise ValueError("registro sin id")
+    return value
 
 
 def _line_of(quote: Quote, line_id: int) -> QuoteLine:
@@ -368,8 +386,10 @@ def _line_of(quote: Quote, line_id: int) -> QuoteLine:
     return line
 
 
-def _quotable(session: Session, key: str) -> QuotableItem:
-    item = next((i for i in list_quotable_items(session) if item_key(i) == key), None)
+def _quotable(session: Session, key: str, *, business_id: int) -> QuotableItem:
+    """Ítem cotizable del negocio; uno de otro negocio no es cotizable (FR-014)."""
+    items = list_quotable_items(session, business_id=business_id)
+    item = next((i for i in items if item_key(i) == key), None)
     if item is None:
         raise ItemNotQuotableError
     return item
