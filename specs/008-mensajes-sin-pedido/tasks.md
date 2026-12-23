@@ -69,7 +69,7 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
 
 ### Ciclo 1: reconocer saludos (FR-001)
 
-- [ ] T004 [US1] Rojo: crear el esqueleto `app/services/greetings.py` con `GREETING_PHRASES` (las diez frases del FR-001 escritas como en la especificación, con tildes) e `is_greeting(text: str) -> bool` con `raise NotImplementedError`. Crear `tests/unit/test_greetings.py` con:
+- [x] T004 [US1] Rojo: crear el esqueleto `app/services/greetings.py` con `GREETING_PHRASES` (las diez frases del FR-001 escritas como en la especificación, con tildes) e `is_greeting(text: str) -> bool` con `raise NotImplementedError`. Crear `tests/unit/test_greetings.py` con:
   - (a) cada frase de la lista es un saludo, en minúsculas, en mayúsculas, sin tildes y con tildes (parametrizado);
   - (b) signos, emojis y espacios: «Buenas tardes!!», «¡Hola!», «¡¡Hola!!», «¿qué tal?», «hola 👋», «Buenos días 🙂», «hola.», «  HOLA  »;
   - (c) combinaciones y repeticiones: «hola, buenas tardes», «hola,buenas» (sin espacio), «hola buenas», «buenas, cómo están?», «hola hola»;
@@ -77,8 +77,8 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - (e) **(regresión)** ningún mensaje de `tests/banco_mensajes.py` con `esperado` no vacío es saludo (SC-002).
 
   Fallo esperado: `NotImplementedError` en todas.
-- [ ] T005 [US1] ⛔ ALTO: mostrar el fallo de cada prueba nueva y esperar la aprobación. Con ella, commit `test(PED-117): reconocer un saludo sin consultar la IA`.
-- [ ] T006 [US1] Verde: implementar `is_greeting` en `app/services/greetings.py` según research R3:
+- [x] T005 [US1] ⛔ ALTO: mostrar el fallo de cada prueba nueva y esperar la aprobación. Con ella, commit `test(PED-117): reconocer un saludo sin consultar la IA`.
+- [x] T006 [US1] Verde: implementar `is_greeting` en `app/services/greetings.py` según research R3:
   - pasar el texto por `normalize_key` (de `app/models/catalog.py`);
   - cambiar por un espacio todo carácter que no sea letra ni dígito, incluido `_`;
   - volver a colapsar los espacios (los signos y emojis cambiados dejan espacios dobles o en los extremos);
@@ -86,11 +86,11 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - si el texto queda vacío, devolver `False`.
 
   Commit `feat(PED-117): …`.
-- [ ] T007 [US1] Mutación de las regresiones de T004 (d) y (e) en `app/services/greetings.py`; por ejemplo, `search` en lugar de `fullmatch`, o devolver `True` con un texto vacío. Evidencia en los docstrings de `tests/unit/test_greetings.py` y commit.
+- [x] T007 [US1] Mutación de las regresiones de T004 (d) y (e) en `app/services/greetings.py`; por ejemplo, `search` en lugar de `fullmatch`, o devolver `True` con un texto vacío. Evidencia en los docstrings de `tests/unit/test_greetings.py` y commit.
 
 ### Ciclo 2: servicio del canal (FR-002, FR-003, FR-004, FR-005, FR-008)
 
-- [ ] T008 [US1] Rojo: crear en `app/services/quotes.py` los tipos `QuoteSaved(quote: Quote)`, `GreetingOnly()` y `NoOrder()` (`@dataclass(frozen=True)`), el alias `ChannelResult` y dos esqueletos con `raise NotImplementedError`: `quote_channel_message(...)`, con la misma firma por nombre que `quote_message`, y `has_delivery_data(quote: Quote) -> bool`. Agregar a `tests/unit/test_quote_service.py`:
+- [x] T008 [US1] Rojo: crear en `app/services/quotes.py` los tipos `QuoteSaved(quote: Quote)`, `GreetingOnly()` y `NoOrder()` (`@dataclass(frozen=True)`), el alias `ChannelResult` y dos esqueletos con `raise NotImplementedError`: `quote_channel_message(...)`, con la misma firma por nombre que `quote_message`, y `has_delivery_data(quote: Quote) -> bool`. Agregar a `tests/unit/test_quote_service.py`:
   - (a) SC-001: cada frase de `GREETING_PHRASES` devuelve `GreetingOnly()`, no llama a la IA, no guarda ninguna cotización y no cambia el contador del negocio. Se parametriza por frase y por modo de IA: activa, que falla (`failing_model`), que tarda (`slow_model`) y sin extractor. «Sin llamar a la IA» se afirma con el contador del `ScriptedModel` (un `FunctionModel` que registra sus llamadas): `model.calls == 0` en los tres modos con modelo; no basta con mirar `ai_outcome`. Sin extractor no hay modelo que contar y se afirman solo el resultado, que no se guardó nada y el contador;
   - (b) con el catálogo vacío, un saludo lanza `NothingToQuoteError` y `model.calls == 0`;
   - (c) escenario 2: «¿hasta qué hora atienden?» con la IA respondiendo sin líneas ni entrega devuelve `NoOrder()`, no guarda nada y no cambia el contador;
@@ -106,25 +106,25 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - (m) un «saludo» de más de 2000 caracteres (`"hola " * 500`) lanza `MessageTooLongError` y `model.calls == 0` (research R4, paso 1).
 
   Fallo esperado: `NotImplementedError` en (a) a (k) y en (m). La (l) pasa con el código actual.
-- [ ] T009 [US1] ⛔ ALTO: mostrar el fallo de cada prueba nueva y esperar la aprobación. Con ella, commit `test(PED-117): …`.
-- [ ] T010 [US1] Verde: en `app/services/quotes.py`, según research R4 y R5:
+- [x] T009 [US1] ⛔ ALTO: mostrar el fallo de cada prueba nueva y esperar la aprobación. Con ella, commit `test(PED-117): …`.
+- [x] T010 [US1] Verde: en `app/services/quotes.py`, según research R4 y R5:
   - extraer `_prepare` (vacío, largo y catálogo) y `_save_quote` (número, armado y guardado) de `quote_message`, sin cambiar su comportamiento;
   - implementar `quote_channel_message` con el orden: vacío o largo → catálogo → `is_greeting` → IA → `_found_delivery` y líneas → número;
   - implementar `_found_delivery(extraction)` y `has_delivery_data(quote)`;
   - agregar el `logger.info` de descarte, con el motivo solamente.
 
   Commit `feat(PED-117): …`.
-- [ ] T011 [US1] Mutación de T008 (l): aplicar el descarte de saludos dentro de `quote_message` en `app/services/quotes.py`. Mutar también: que el núcleo se salte la IA si es saludo pero `quote_message` guarde igual, para (l) (`model.calls == 1`); pedir el número antes de decidir, para (i); quitar `_found_delivery`, para (f); y comprobar el saludo antes que el catálogo, para (b). Evidencia y commit.
+- [x] T011 [US1] Mutación de T008 (l): aplicar el descarte de saludos dentro de `quote_message` en `app/services/quotes.py`. Mutar también: que el núcleo se salte la IA si es saludo pero `quote_message` guarde igual, para (l) (`model.calls == 1`); pedir el número antes de decidir, para (i); quitar `_found_delivery`, para (f); y comprobar el saludo antes que el catálogo, para (b). Evidencia y commit.
 
 ### Ciclo 3: aviso del escenario 5 (FR-007)
 
-- [ ] T012 [P] [US1] Rojo: en `tests/unit/test_telegram_replies.py`, una cotización con la IA `OK`, sin líneas y con fecha de entrega produce un aviso con «sin productos, solo datos de entrega», el número y el enlace. Parametrizado por fecha, hora, modalidad, dirección y por las marcas de fecha y de hora por revisar. Fallo esperado: `owner_notice` devuelve `None` (`AssertionError`). La prueba existente `test_un_mensaje_sin_pedido_no_avisa_al_duenio` no se toca y debe seguir pasando.
-- [ ] T013 [US1] ⛔ ALTO: mostrar el fallo y esperar la aprobación. Con ella, commit `test(PED-117): …`.
-- [ ] T014 [US1] Verde: en `app/services/telegram_replies.py`, la rama de `owner_notice` para una cotización `OK` sin líneas da el motivo «: sin productos, solo datos de entrega» si `has_delivery_data(quote)` es verdadero y `None` si no; actualizar el docstring. Commit `feat(PED-117): …`.
+- [x] T012 [P] [US1] Rojo: en `tests/unit/test_telegram_replies.py`, una cotización con la IA `OK`, sin líneas y con fecha de entrega produce un aviso con «sin productos, solo datos de entrega», el número y el enlace. Parametrizado por fecha, hora, modalidad, dirección y por las marcas de fecha y de hora por revisar. Fallo esperado: `owner_notice` devuelve `None` (`AssertionError`). La prueba existente `test_un_mensaje_sin_pedido_no_avisa_al_duenio` no se toca y debe seguir pasando.
+- [x] T013 [US1] ⛔ ALTO: mostrar el fallo y esperar la aprobación. Con ella, commit `test(PED-117): …`.
+- [x] T014 [US1] Verde: en `app/services/telegram_replies.py`, la rama de `owner_notice` para una cotización `OK` sin líneas da el motivo «: sin productos, solo datos de entrega» si `has_delivery_data(quote)` es verdadero y `None` si no; actualizar el docstring. Commit `feat(PED-117): …`.
 
 ### Ciclo 4: adaptador de Telegram y web (FR-002, FR-005, FR-006, FR-008, SC-001)
 
-- [ ] T015 [US1] Rojo: en `tests/integration/test_telegram_webhook.py`:
+- [x] T015 [US1] Rojo: en `tests/integration/test_telegram_webhook.py`:
   - (a) escenario 1: «hola», «Buenas tardes!!» y «hola 👋» reciben la bienvenida (`start_text()`), no guardan nada, no avisan al dueño y `model.calls == 0`, tanto con la IA activa como con `failing_model(503)`;
   - (b) **(regresión)** catálogo vacío: «hola» recibe «Todavía no hay productos disponibles.», sin guardar ni avisar;
   - (c) escenario 2: «¿hasta qué hora atienden?» recibe la guía, no se guarda y no avisa;
@@ -136,15 +136,15 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   Fallo esperado: (a) responde la cotización o el texto de revisión y guarda, porque el adaptador todavía llama a `quote_message`; (c) guarda. Pasan hoy, y se verifican por mutación: (b), porque el catálogo ya se revisa antes de la IA; (d) y (f); (e), porque el aviso llegó en el ciclo 3 y el adaptador actual ya guarda; (g), porque hoy ningún log lleva el texto. Escenario 4: lo cubre la prueba existente `test_lo_no_reconocido_se_explica_al_cliente_y_se_avisa_al_duenio`.
 
   En `tests/integration/test_quote_pages.py`: (h) **(regresión)** «hola» enviado en el formulario de nueva cotización redirige a un borrador nuevo (FR-006).
-- [ ] T016 [US1] ⛔ ALTO: mostrar el fallo y esperar la aprobación. Con ella, commit `test(PED-117): …`.
-- [ ] T017 [US1] Verde: en `app/routers/telegram.py`, `_Reply._quote` llama a `quote_channel_message` y elige el texto con `match`:
+- [x] T016 [US1] ⛔ ALTO: mostrar el fallo y esperar la aprobación. Con ella, commit `test(PED-117): …`.
+- [x] T017 [US1] Verde: en `app/routers/telegram.py`, `_Reply._quote` llama a `quote_channel_message` y elige el texto con `match`:
   - `QuoteSaved` → `quote_reply` y `owner_notice`;
   - `GreetingOnly` → `start_text()`, sin aviso;
   - `NoOrder` → `NO_ORDER_TEXT`, sin aviso;
   - termina en `assert_never`.
 
   Commit `feat(PED-117): …`.
-- [ ] T018 [US1] Mutación de T015 (b), (d), (e), (f), (g) y (h): el saludo antes del catálogo en `app/services/quotes.py`, para (b); `match` en lugar de `fullmatch` en `app/services/greetings.py`, para (d); sin `_found_delivery` en `app/services/quotes.py`, para (e); devolver `NoOrder` con la IA caída en `app/services/quotes.py`, para (f); registrar el texto del mensaje en el adaptador `app/routers/telegram.py`, para (g); y llamar a `quote_channel_message` desde `app/routers/quotes.py`, para (h). Evidencia y commit.
+- [x] T018 [US1] Mutación de T015 (b), (d), (e), (f), (g) y (h): el saludo antes del catálogo en `app/services/quotes.py`, para (b); `match` en lugar de `fullmatch` en `app/services/greetings.py`, para (d); sin `_found_delivery` en `app/services/quotes.py`, para (e); devolver `NoOrder` con la IA caída en `app/services/quotes.py`, para (f); registrar el texto del mensaje en el adaptador `app/routers/telegram.py`, para (g); y llamar a `quote_channel_message` desde `app/routers/quotes.py`, para (h). Evidencia y commit.
 
 **Punto de control**: todos los escenarios de la especificación tienen prueba en verde.
 
@@ -152,9 +152,9 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
 
 ## Fase final: cierre
 
-- [ ] T019 [P] Actualizar `specs/004-cotizacion-con-ia/contracts/quote-service.md` con `quote_channel_message`, `ChannelResult`, `is_greeting`, `has_delivery_data` y el nuevo motivo de `owner_notice`; agregar en `specs/005-bot-telegram/spec.md`, en el escenario 9 y en D7, una nota de que PED-117 cambió el comportamiento: el mensaje sin pedido ya no deja borrador.
-- [ ] T020 Refactor si hace falta. Correr `uv run pytest` (con cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`; guardar la salida larga en el scratchpad.
-- [ ] T021 Revisar el diff completo contra cada FR y SC y entregar una tabla: requisito, prueba que lo cubre y archivo, marcando lo que no quede cubierto. Marcar las casillas de este archivo y hacer el commit `docs(PED-117): …`.
+- [x] T019 [P] Actualizar `specs/004-cotizacion-con-ia/contracts/quote-service.md` con `quote_channel_message`, `ChannelResult`, `is_greeting`, `has_delivery_data` y el nuevo motivo de `owner_notice`; agregar en `specs/005-bot-telegram/spec.md`, en el escenario 9 y en D7, una nota de que PED-117 cambió el comportamiento: el mensaje sin pedido ya no deja borrador.
+- [x] T020 Refactor si hace falta. Correr `uv run pytest` (con cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`; guardar la salida larga en el scratchpad.
+- [x] T021 Revisar el diff completo contra cada FR y SC y entregar una tabla: requisito, prueba que lo cubre y archivo, marcando lo que no quede cubierto. Marcar las casillas de este archivo y hacer el commit `docs(PED-117): …`.
 - [ ] T022 ⛔ ALTO: sin push ni PR hasta que el autor lo pida.
 
 ---
