@@ -70,8 +70,8 @@ def test_lee_productos_y_presentaciones_con_su_cantidad() -> None:
 )
 def test_descarta_lo_invalido_y_las_cantidades_fuera_de_1_a_999(value: str) -> None:
     """Sensibilidad verificada por mutación el 2026-12-23: con `\\d` en lugar de `[0-9]` en la
-    expresión de la selección, falla el caso del dígito árabe («\\u0667x1») con
-    `AssertionError: assert CatalogSelect... == CatalogSelect...`.
+    expresión de la selección, falla el caso del dígito árabe («\\u0667x1») con `AssertionError:
+    assert CatalogSelect... == CatalogSelect...`.
     """
     assert parse_selection([value, "5x1"]) == _selection(("5", 1))
 
@@ -320,6 +320,10 @@ def test_sin_datos_de_entrega_tambien_se_guarda(session: Session, ref: Reference
 def test_si_el_precio_cambio_no_se_guarda_ni_gasta_numero_ni_contador(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin comparar el total vigente con
+    `seen_total`, falla con `AssertionError: assert CatalogQuoteSaved(...) ==
+    PriceChanged(total=93500)`.
+    """
     link = _link(session)
 
     result = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL - 1000)
@@ -351,6 +355,10 @@ def test_si_un_item_ya_no_esta_no_se_guarda_y_se_nombra(
 def test_el_mismo_pedir_cotizacion_dos_veces_deja_una_sola(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin buscar el `order_key` primero y sin
+    capturar `IntegrityError`, falla con `sqlite3.IntegrityError: UNIQUE constraint failed:
+    quote.business_id, quote.order_key`.
+    """
     link = _link(session)
 
     first = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
@@ -367,6 +375,10 @@ def test_el_mismo_pedir_cotizacion_dos_veces_deja_una_sola(
 def test_el_sexto_pedido_con_el_mismo_enlace_se_rechaza(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin `quote_count < 5` en
+    `claim_quote_slot`, falla con `sqlite3.IntegrityError: CHECK constraint failed:
+    ck_catalog_link_quote_count`.
+    """
     link = _link(session)
     for n in range(5):
         result = _order(
@@ -385,6 +397,9 @@ def test_el_sexto_pedido_con_el_mismo_enlace_se_rechaza(
 def test_el_doble_toque_del_quinto_pedido_da_la_misma_cotizacion_y_no_el_limite(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: con el `order_key` comprobado después del
+    límite, falla con `assert False` (`isinstance(LinkLimitReached(), AlreadyPlaced)`).
+    """
     # El order_key se comprueba antes que el límite: el reintento del quinto no es un sexto.
     link = _link(session)
     for n in range(5):
@@ -406,6 +421,9 @@ def test_el_doble_toque_del_quinto_pedido_da_la_misma_cotizacion_y_no_el_limite(
 def test_reintentar_un_pedido_guardado_tras_un_cambio_de_precio_da_la_cotizacion_original(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: con el `order_key` comprobado después del
+    precio, falla con `assert False` (`isinstance(PriceChanged(total=94000), AlreadyPlaced)`).
+    """
     # El order_key se comprueba antes que el precio: el pedido ya existe con el precio de entonces.
     link = _link(session)
     first = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
@@ -465,6 +483,9 @@ def test_la_cotizacion_queda_en_el_negocio_del_enlace_con_su_numero(
 def test_un_negocio_distinto_del_del_enlace_es_un_error_de_programacion(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin comparar `business_id` con el del
+    enlace, falla con `Failed: DID NOT RAISE ValueError`.
+    """
     other = add_business(session, "Negocio B")
     link = _link(session)
 
@@ -487,6 +508,10 @@ def test_un_negocio_distinto_del_del_enlace_es_un_error_de_programacion(
 def test_un_error_de_integridad_que_no_es_la_llave_repetida_no_se_disfraza(
     session: Session, ref: ReferenceCatalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: devolviendo un resultado en lugar de
+    volver a lanzar el error cuando no hay cotización con ese `order_key`, falla con `Failed: DID
+    NOT RAISE IntegrityError`.
+    """
     # Solo una cotización existente con ese order_key justifica responder AlreadyPlaced.
     link = _link(session)
 

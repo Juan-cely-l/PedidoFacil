@@ -147,6 +147,10 @@ def schema_engine() -> Iterator[Engine]:
 
 
 def test_con_pedidos_simultaneos_el_enlace_admite_exactamente_5(schema_engine: Engine) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23, contra PostgreSQL 18.7 local: sin
+    `quote_count < 5` en `claim_quote_slot`, falla con `assert [IntegrityError(...)] == []` (el
+    CHECK rechaza el sexto).
+    """
     now = datetime.datetime.now(datetime.UTC)
     with Session(schema_engine) as session:
         cafe = catalog.create_product(session, ProductInput(name="Café", price=3500), business_id=1)
@@ -202,6 +206,10 @@ def test_con_pedidos_simultaneos_el_enlace_admite_exactamente_5(schema_engine: E
 def test_dos_pedidos_simultaneos_con_la_misma_llave_dejan_una_sola_cotizacion(
     schema_engine: Engine,
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23, contra PostgreSQL 18.7 local: sin
+    capturar `IntegrityError` en `place_catalog_order`, falla con `assert [IntegrityError(...)] ==
+    []`.
+    """
     # FR-011 con dos toques que llegan a la vez: la restricción única decide, no la página.
     now = datetime.datetime.now(datetime.UTC)
     with Session(schema_engine) as session:

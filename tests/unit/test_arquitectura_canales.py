@@ -80,6 +80,10 @@ def _touches_ai(module: str) -> bool:
 
 @pytest.mark.parametrize("path", AI_FREE_MODULES)
 def test_el_pedido_del_catalogo_no_importa_nada_que_consulte_la_ia(path: str) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: con `from app.services import catalog,
+    quotes` en `catalog_orders.py`, falla con `AssertionError: assert ['app.services.quotes'] ==
+    []`.
+    """
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)
 
     assert sorted(m for m in _imported_modules(tree) if _touches_ai(m)) == []
