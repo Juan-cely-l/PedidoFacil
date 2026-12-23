@@ -8,17 +8,32 @@ No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db` (ADR 0006).
 """
 
 import datetime
+import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from app.models.catalog import QuotableItem
+from app.models.catalog import QuotableItem, item_key
 from app.models.catalog_link import CatalogLink
-from app.models.quote import MAX_QUANTITY, DeliveryInput, Quote
+from app.models.quote import (
+    MAX_LINES,
+    MAX_QUANTITY,
+    AiOutcome,
+    DeliveryInput,
+    LineStatus,
+    Quote,
+    QuoteLine,
+    QuoteOrigin,
+    QuoteStatus,
+)
+from app.repositories import catalog_links as link_repository
+from app.repositories import quotes as quote_repository
 from app.services import catalog
-from app.services.quote_ai import MAX_LINES
-from app.services.quotes import item_key
+
+logger = logging.getLogger("pedidofacil.catalog_orders")
 
 MAX_ITEMS = MAX_LINES  # FR-008: hasta 30 ítems distintos
 UNAVAILABLE_FALLBACK = "Un producto que ya no está disponible"
@@ -219,7 +234,102 @@ def place_catalog_order(  # noqa: PLR0913  (todo por nombre, como quote_message)
     `business_id` va por nombre, como en todo servicio desde PED-112, y debe ser el del enlace:
     otro valor es un error de programación (ValueError).
     """
-    raise NotImplementedError
+    if business_id != link.business_id:
+        raise ValueError("el negocio no es el del enlace")
+    existing = quote_repository.find_quote_by_order_key(session, order_key, business_id=business_id)
+    if existing is not None:
+        return AlreadyPlaced(existing)
+    priced = price_selection(session, selection, business_id=business_id)
+    refusal = _refusal(selection, priced, seen_total=seen_total)
+    if refusal is not None:
+        return refusal
+    link_id = link.id
+    if link_id is None or not link_repository.claim_quote_slot(session, link_id, now=now):
+        session.rollback()
+        return LinkLimitReached()
+    quote = _new_quote(
+        link, priced, business_id=business_id, order_key=order_key, delivery=delivery, now=now
+    )
+    try:
+        # En la misma transacción que el contador: si guardar falla, se deshacen los dos.
+        quote.number = quote_repository.next_quote_number(session, business_id=business_id)
+        saved = quote_repository.save_quote(session, quote)
+    except IntegrityError:
+        session.rollback()
+        # Dos toques que llegaron a la vez: la restricción única dejó pasar solo al primero.
+        existing = quote_repository.find_quote_by_order_key(
+            session, order_key, business_id=business_id
+        )
+        if existing is None:
+            raise
+        return AlreadyPlaced(existing)
+    # Solo conteos y el canal: nunca el token, el chat, el usuario ni el contenido (principio VI).
+    logger.info(
+        "Cotización del catálogo guardada: cotización=%s líneas=%s canal=%s",
+        saved.number,
+        len(saved.lines),
+        link.channel,
+    )
+    return CatalogQuoteSaved(saved, link.channel, link.chat_ref, link.customer_username)
+
+
+def _refusal(
+    selection: CatalogSelection, priced: PricedSelection, *, seen_total: int
+) -> EmptySelection | ItemsUnavailable | PriceChanged | None:
+    """Por qué no se puede guardar todavía, en el orden del contrato; None si se puede."""
+    if not selection.items:
+        return EmptySelection()
+    if priced.unavailable:
+        return ItemsUnavailable(priced.unavailable)
+    if priced.total != seen_total:
+        return PriceChanged(priced.total)
+    return None
+
+
+def _new_quote(  # noqa: PLR0913  (todo por nombre)
+    link: CatalogLink,
+    priced: PricedSelection,
+    *,
+    business_id: int,
+    order_key: str,
+    delivery: DeliveryInput,
+    now: datetime.datetime,
+) -> Quote:
+    """La cotización con todas sus líneas listas y la entrega que eligió el cliente."""
+    return Quote(
+        business_id=business_id,
+        number=0,  # lo asigna next_quote_number antes de guardar
+        status=QuoteStatus.BORRADOR,
+        customer_message="",
+        created_at=now,
+        ai_outcome=AiOutcome.NOT_USED,
+        origin=QuoteOrigin.CATALOGO,
+        order_key=order_key,
+        catalog_link_id=link.id,
+        delivery_date=delivery.parsed_date,
+        delivery_time=delivery.parsed_time,
+        delivery_mode=delivery.parsed_mode,
+        delivery_address=delivery.parsed_address,
+        # quote_id lo pone la relación al guardar, como en quote_message.
+        lines=[
+            QuoteLine(**_line_fields(line, business_id=business_id, position=position))
+            for position, line in enumerate(priced.lines, start=1)
+        ],
+    )
+
+
+def _line_fields(line: PricedLine, *, business_id: int, position: int) -> dict[str, Any]:
+    """Una línea lista, con la etiqueta y el precio vigentes: nunca por revisar (SC-002)."""
+    return {
+        "business_id": business_id,
+        "position": position,
+        "status": LineStatus.LISTA,
+        "product_id": line.product_id,
+        "variant_id": line.variant_id,
+        "label": line.label,
+        "unit_price": line.unit_price,
+        "quantity": line.quantity,
+    }
 
 
 __all__ = [

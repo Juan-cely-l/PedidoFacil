@@ -15,6 +15,7 @@ from sqlmodel import Session
 from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.dependencies import BusinessIdDep, QuoteExtractor, get_quote_extractor
+from app.models.catalog import item_key
 from app.models.quote import AiOutcome, DeliveryInput, LineInput, Quote, QuoteLine, ReviewReason
 from app.services import quotes
 from app.services.catalog import list_quotable_items
@@ -205,7 +206,7 @@ def _detail(  # noqa: PLR0913  (cada formulario de la página conserva lo escrit
             "total": quotes.quote_total(quote),
             "pending": quotes.pending_count(quote),
             "notice": AI_NOTICES.get(AiOutcome(quote.ai_outcome)),
-            "options": [{"value": quotes.item_key(item), "label": item.label} for item in items],
+            "options": [{"value": item_key(item), "label": item.label} for item in items],
             "form": form or {"item": "", "quantity": "1"},
             "errors": errors or {},
             "delivery_form": delivery_form or _delivery_form(quote),

@@ -21,8 +21,7 @@ from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.settings import ModelSettings
 
 from app.models.catalog import QuotableItem
-
-MAX_LINES = 30
+from app.models.quote import MAX_LINES
 
 
 class _AiOutput(BaseModel):

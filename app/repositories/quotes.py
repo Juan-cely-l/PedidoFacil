@@ -67,3 +67,14 @@ def save_line(session: Session, line: QuoteLine) -> QuoteLine:
     session.commit()
     session.refresh(line)
     return line
+
+
+def find_quote_by_order_key(session: Session, order_key: str, *, business_id: int) -> Quote | None:
+    """La cotización del catálogo con ese `order_key` en el negocio, con sus líneas (FR-011)."""
+    statement = select(Quote).where(
+        col(Quote.business_id) == business_id, col(Quote.order_key) == order_key
+    )
+    quote = session.exec(statement).first()
+    if quote is not None:
+        _ = quote.lines  # cargadas antes de devolverla
+    return quote

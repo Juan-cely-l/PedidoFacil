@@ -2,10 +2,10 @@
 
 import datetime
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlmodel import Session, col, select
 
-from app.models.catalog_link import CatalogLink
+from app.models.catalog_link import MAX_QUOTES_PER_LINK, CatalogLink
 
 
 def save_link(session: Session, link: CatalogLink) -> CatalogLink:
@@ -32,3 +32,23 @@ def delete_expired(session: Session, *, now: datetime.datetime) -> int:
         delete(CatalogLink).where(col(CatalogLink.expires_at) <= now)
     )
     return result.rowcount
+
+
+def claim_quote_slot(session: Session, link_id: int, *, now: datetime.datetime) -> bool:
+    """Suma una cotización al enlace si le queda cupo y sigue vigente (FR-012, research R1).
+
+    Una sola instrucción atómica, como `next_quote_number`: en PostgreSQL el UPDATE bloquea la
+    fila hasta el commit, así que dos pedidos simultáneos se serializan y nunca pasan de 5. No
+    confirma: lo hace quien guarda la cotización, en la misma transacción.
+    """
+    statement = (
+        update(CatalogLink)
+        .where(
+            col(CatalogLink.id) == link_id,
+            col(CatalogLink.quote_count) < MAX_QUOTES_PER_LINK,
+            col(CatalogLink.expires_at) > now,
+        )
+        .values(quote_count=col(CatalogLink.quote_count) + 1)
+        .returning(col(CatalogLink.quote_count))
+    )
+    return session.connection().execute(statement).first() is not None

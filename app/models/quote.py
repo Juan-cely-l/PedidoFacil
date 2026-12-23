@@ -20,6 +20,8 @@ CUSTOMER_TEXT_MAX_LENGTH = 200
 LABEL_MAX_LENGTH = 200
 ADDRESS_MAX_LENGTH = 200
 ORDER_KEY_MAX_LENGTH = 32
+# Ítems distintos por cotización: lo que admite la IA y el catálogo (FR-008 de PED-118).
+MAX_LINES = 30
 MAX_QUANTITY = 999
 # «<product_id>» o «<product_id>:<variant_id>». [0-9] y no \d, que acepta dígitos no latinos.
 _ITEM_PATTERN = r"^[0-9]+(:[0-9]+)?$"
