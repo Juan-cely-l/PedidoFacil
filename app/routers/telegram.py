@@ -8,7 +8,7 @@ Telegram reintentaría la misma actualización.
 import datetime
 import hmac
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, assert_never
 
 import httpx2
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
@@ -24,6 +24,7 @@ from app.services.catalog import list_quotable_items
 from app.services.telegram import TelegramBot
 from app.services.telegram_replies import (
     EMPTY_CATALOG_TEXT,
+    NO_ORDER_TEXT,
     TOO_LONG_TEXT,
     catalog_text,
     owner_notice,
@@ -130,12 +131,16 @@ class _Reply:
             return catalog_text(list_quotable_items(session, business_id=provisional_business_id()))
 
     async def _quote(self, text: str, username: str | None) -> tuple[str, str | None]:
-        """Cotiza con el servicio de HU-08, igual que la web; devuelve la respuesta y el aviso."""
+        """Cotiza con el servicio del canal; devuelve la respuesta y el aviso.
+
+        El servicio decide si el mensaje se guarda (PED-117, FR-005); aquí solo se elige el
+        texto según el caso, sin volver a analizar el mensaje (FR-008).
+        """
         now = datetime.datetime.now(datetime.UTC)
         business_id = provisional_business_id()
         with Session(self.engine) as session:
             try:
-                quote = await quotes.quote_message(
+                result = await quotes.quote_channel_message(
                     session,
                     text,
                     business_id=business_id,
@@ -148,11 +153,19 @@ class _Reply:
                 return TOO_LONG_TEXT, None
             except quotes.NothingToQuoteError:
                 return EMPTY_CATALOG_TEXT, None
-            reply = quote_reply(quote, list_quotable_items(session, business_id=business_id))
-            notice = owner_notice(
-                quote, self.settings.public_base_url or "", customer_username=username
-            )
-        return reply, notice
+            match result:
+                case quotes.QuoteSaved(quote=quote):
+                    items = list_quotable_items(session, business_id=business_id)
+                    base_url = self.settings.public_base_url or ""
+                    return quote_reply(quote, items), owner_notice(
+                        quote, base_url, customer_username=username
+                    )
+                case quotes.GreetingOnly():
+                    return start_text(), None
+                case quotes.NoOrder():
+                    return NO_ORDER_TEXT, None
+                case _:  # pragma: no cover - mypy exige cubrir cada caso
+                    assert_never(result)
 
     async def _send(self, chat_id: int, text: str) -> None:
         """Envía en partes de hasta 4096 caracteres; si Telegram falla, registra solo el tipo."""
