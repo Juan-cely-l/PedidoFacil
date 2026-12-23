@@ -97,12 +97,24 @@ def test_a_las_23_horas_el_enlace_ya_no_sirve(session: Session) -> None:
     ],
 )
 def test_un_token_inventado_o_invalido_no_resuelve(session: Session, token: str) -> None:
+    """Pasaría contra un esqueleto que devolviera None. Sensibilidad verificada por mutación el
+    2026-12-23:
+
+    - buscando sin el hash (`find_valid_link` solo con `expires_at > now`), falla «inventado» con
+      `AssertionError: assert CatalogLink(...) is None`;
+    - además sin la validación de formato en `resolve_link`, fallan los tres casos con lo mismo.
+    """
     _issue(session)
 
     assert catalog_links.resolve_link(session, token, now=NOW) is None
 
 
 def test_vencido_e_inventado_responden_igual(session: Session) -> None:
+    """Pasaría contra un esqueleto que devolviera None. Sensibilidad verificada por mutación el
+    2026-12-23: sin el filtro de vencimiento en `find_valid_link` y con `delete_expired` sin
+    borrar nada, falla con `AssertionError: assert CatalogLink(...) is None` (junto con las
+    pruebas de las 23 horas y del borrado).
+    """
     token = _issue(session)
     later = NOW + datetime.timedelta(hours=24)
 
