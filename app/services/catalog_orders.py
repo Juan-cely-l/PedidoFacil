@@ -7,15 +7,21 @@ cuántos. Nunca consulta la IA (FR-010).
 No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db` (ADR 0006).
 """
 
+import re
 from dataclasses import dataclass
 
 from sqlmodel import Session
 
+from app.models.catalog import QuotableItem
 from app.models.quote import MAX_QUANTITY
+from app.services import catalog
 from app.services.quote_ai import MAX_LINES
+from app.services.quotes import item_key
 
 MAX_ITEMS = MAX_LINES  # FR-008: hasta 30 ítems distintos
 UNAVAILABLE_FALLBACK = "Un producto que ya no está disponible"
+# «producto» o «producto:variante», «x» y la cantidad. [0-9] y no \d, que acepta dígitos no latinos.
+_SELECTED = re.compile(r"(?P<key>[0-9]+(?::[0-9]+)?)x(?P<quantity>[0-9]+)")
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,17 @@ def parse_selection(values: list[str]) -> CatalogSelection:
     Descarta lo inválido, las cantidades fuera de 1 a 999 y los repetidos (queda el primero), y
     se queda con los primeros 30 ítems.
     """
-    raise NotImplementedError
+    items: dict[str, SelectedItem] = {}
+    for value in values:
+        match = _SELECTED.fullmatch(value)
+        if match is None or match["key"] in items:
+            continue
+        quantity = int(match["quantity"])
+        if 1 <= quantity <= MAX_QUANTITY:
+            items[match["key"]] = SelectedItem(match["key"], quantity)
+        if len(items) == MAX_ITEMS:
+            break
+    return CatalogSelection(tuple(items.values()))
 
 
 def price_selection(
@@ -85,7 +101,45 @@ def price_selection(
     Un ítem que ya no es cotizable, o que es de otro negocio, va a `unavailable` con su nombre si
     es del negocio, o con un texto genérico si no lo es: nunca se revela un producto ajeno.
     """
-    raise NotImplementedError
+    quotable = {
+        item_key(item): item
+        for item in catalog.list_quotable_items(session, business_id=business_id)
+    }
+    lines: list[PricedLine] = []
+    unavailable: list[str] = []
+    for selected in selection.items:
+        item = quotable.get(selected.item_key)
+        if item is None:
+            unavailable.append(
+                _unavailable_label(session, selected.item_key, business_id=business_id)
+            )
+        else:
+            lines.append(_priced(item, selected))
+    return PricedSelection(tuple(lines), tuple(unavailable))
+
+
+def _priced(item: QuotableItem, selected: SelectedItem) -> PricedLine:
+    return PricedLine(
+        item_key=selected.item_key,
+        product_id=item.product_id,
+        variant_id=item.variant_id,
+        label=item.label,
+        unit_price=item.unit_price,
+        quantity=selected.quantity,
+    )
+
+
+def _unavailable_label(session: Session, key: str, *, business_id: int) -> str:
+    """El nombre de lo que ya no se puede cotizar, solo si es del negocio (FR-021)."""
+    product_id, _, variant_id = key.partition(":")
+    try:
+        product = catalog.get_product(session, int(product_id), business_id=business_id)
+    except catalog.ProductNotFoundError:
+        return UNAVAILABLE_FALLBACK
+    if not variant_id:
+        return product.name
+    variant = next((v for v in product.variants if v.id == int(variant_id)), None)
+    return UNAVAILABLE_FALLBACK if variant is None else f"{product.name} — {variant.label}"
 
 
 __all__ = [
