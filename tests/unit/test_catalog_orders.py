@@ -1,15 +1,28 @@
 """Selección y precios del catálogo (PED-118, ciclo A3; research R4 y R6)."""
 
-import pytest
-from sqlmodel import Session
+import datetime
 
+import pytest
+from sqlmodel import Session, select
+
+from app.models.business import Business
 from app.models.catalog import Product, ProductInput, ProductVariant
-from app.services import catalog
+from app.models.catalog_link import CatalogLink, Channel
+from app.models.quote import AiOutcome, DeliveryInput, LineStatus, Quote, QuoteOrigin
+from app.services import catalog, catalog_links
 from app.services.catalog_orders import (
     UNAVAILABLE_FALLBACK,
+    AlreadyPlaced,
+    CatalogOrderResult,
+    CatalogQuoteSaved,
     CatalogSelection,
+    EmptySelection,
+    ItemsUnavailable,
+    LinkLimitReached,
+    PriceChanged,
     SelectedItem,
     parse_selection,
+    place_catalog_order,
     price_selection,
 )
 from tests.doubles import ReferenceCatalog, add_business, seed_reference_catalog
@@ -200,3 +213,247 @@ def test_una_seleccion_vacia_no_tiene_lineas_ni_total(
     assert priced.lines == ()
     assert priced.unavailable == ()
     assert priced.total == 0
+
+
+# Ciclo A4: el pedido (FR-009 a FR-012, SC-002, SC-003; research R5 a R7)
+
+NOW = datetime.datetime(2026, 12, 23, 20, 0, tzinfo=datetime.UTC)
+NO_DELIVERY = DeliveryInput()
+
+
+def _link(session: Session, *, business_id: int = 1, chat_ref: str = "555") -> CatalogLink:
+    token = catalog_links.issue_link(
+        session,
+        business_id=business_id,
+        channel=Channel.TELEGRAM,
+        chat_ref=chat_ref,
+        customer_username="ana_reposteria",
+        now=NOW,
+    )
+    link = catalog_links.resolve_link(session, token, now=NOW)
+    assert link is not None
+    return link
+
+
+def _two_items(ref: ReferenceCatalog) -> CatalogSelection:
+    return _selection((f"{ref.torta_id}:{ref.mediana_id}", 2), (str(ref.cafe_id), 1))
+
+
+TWO_ITEMS_TOTAL = 2 * 45000 + 3500
+
+
+def _order(  # noqa: PLR0913  (valores por defecto para cada prueba)
+    session: Session,
+    link: CatalogLink,
+    selection: CatalogSelection,
+    *,
+    seen_total: int,
+    order_key: str = "llave-1",
+    delivery: DeliveryInput = NO_DELIVERY,
+) -> CatalogOrderResult:
+    return place_catalog_order(
+        session,
+        link,
+        selection,
+        seen_total=seen_total,
+        order_key=order_key,
+        delivery=delivery,
+        now=NOW,
+    )
+
+
+def _quotes(session: Session) -> list[Quote]:
+    return list(session.exec(select(Quote)).all())
+
+
+def _counter(session: Session, business_id: int = 1) -> int:
+    return session.exec(select(Business.last_quote_number).where(Business.id == business_id)).one()
+
+
+def _link_count(session: Session, link: CatalogLink) -> int:
+    return session.exec(select(CatalogLink.quote_count).where(CatalogLink.id == link.id)).one()
+
+
+def test_escenario_6_se_guarda_sin_ia_con_precios_vigentes_y_todo_listo(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    link = _link(session)
+    delivery = DeliveryInput(date="2026-12-26", mode="domicilio", address="Calle 10 # 5-20")
+
+    result = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL, delivery=delivery)
+
+    assert isinstance(result, CatalogQuoteSaved)
+    quote = result.quote
+    assert quote.origin == QuoteOrigin.CATALOGO
+    assert quote.ai_outcome == AiOutcome.NOT_USED
+    assert quote.ai_duration_ms is None
+    assert quote.number == 1
+    assert quote.order_key == "llave-1"
+    assert quote.catalog_link_id == link.id
+    assert [(line.label, line.unit_price, line.quantity, line.status) for line in quote.lines] == [
+        ("Torta de chocolate — Tamaño: Mediana", 45000, 2, LineStatus.LISTA),
+        ("Café", 3500, 1, LineStatus.LISTA),
+    ]
+    assert all(line.review_reason is None for line in quote.lines)  # SC-002
+    assert quote.delivery_date == datetime.date(2026, 12, 26)
+    assert quote.delivery_mode == "domicilio"
+    assert quote.delivery_address == "Calle 10 # 5-20"
+    assert (result.channel, result.chat_ref, result.customer_username) == (
+        "telegram",
+        "555",
+        "ana_reposteria",
+    )
+    assert _link_count(session, link) == 1
+
+
+def test_sin_datos_de_entrega_tambien_se_guarda(session: Session, ref: ReferenceCatalog) -> None:
+    result = _order(session, _link(session), _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+
+    assert isinstance(result, CatalogQuoteSaved)
+    assert result.quote.delivery_date is None
+    assert result.quote.delivery_mode is None
+
+
+def test_si_el_precio_cambio_no_se_guarda_ni_gasta_numero_ni_contador(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    link = _link(session)
+
+    result = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL - 1000)
+
+    assert result == PriceChanged(total=TWO_ITEMS_TOTAL)
+    assert _quotes(session) == []
+    assert _counter(session) == 0
+    assert _link_count(session, link) == 0
+
+
+def test_si_un_item_ya_no_esta_no_se_guarda_y_se_nombra(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    link = _link(session)
+    cafe = session.get(Product, ref.cafe_id)
+    assert cafe is not None
+    cafe.is_active = False
+    session.add(cafe)
+    session.commit()
+
+    result = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+
+    assert result == ItemsUnavailable(labels=("Café",))
+    assert _quotes(session) == []
+    assert _counter(session) == 0
+    assert _link_count(session, link) == 0
+
+
+def test_el_mismo_pedir_cotizacion_dos_veces_deja_una_sola(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    link = _link(session)
+
+    first = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+    second = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+
+    assert isinstance(first, CatalogQuoteSaved)
+    assert isinstance(second, AlreadyPlaced)
+    assert second.quote.id == first.quote.id
+    assert len(_quotes(session)) == 1
+    assert _counter(session) == 1
+    assert _link_count(session, link) == 1
+
+
+def test_el_sexto_pedido_con_el_mismo_enlace_se_rechaza(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    link = _link(session)
+    for n in range(5):
+        result = _order(
+            session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL, order_key=f"k{n}"
+        )
+        assert isinstance(result, CatalogQuoteSaved)
+
+    sixth = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL, order_key="k5")
+
+    assert sixth == LinkLimitReached()
+    assert len(_quotes(session)) == 5
+    assert _counter(session) == 5
+    assert _link_count(session, link) == 5
+
+
+def test_el_doble_toque_del_quinto_pedido_da_la_misma_cotizacion_y_no_el_limite(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    # El order_key se comprueba antes que el límite: el reintento del quinto no es un sexto.
+    link = _link(session)
+    for n in range(5):
+        result = _order(
+            session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL, order_key=f"k{n}"
+        )
+        assert isinstance(result, CatalogQuoteSaved)
+    fifth = result
+    assert isinstance(fifth, CatalogQuoteSaved)
+
+    retry = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL, order_key="k4")
+
+    assert isinstance(retry, AlreadyPlaced)
+    assert retry.quote.id == fifth.quote.id
+    assert len(_quotes(session)) == 5
+    assert _link_count(session, link) == 5
+
+
+def test_reintentar_un_pedido_guardado_tras_un_cambio_de_precio_da_la_cotizacion_original(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    # El order_key se comprueba antes que el precio: el pedido ya existe con el precio de entonces.
+    link = _link(session)
+    first = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+    assert isinstance(first, CatalogQuoteSaved)
+    cafe = session.get(Product, ref.cafe_id)
+    assert cafe is not None
+    cafe.price = 4000
+    session.add(cafe)
+    session.commit()
+
+    retry = _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+
+    assert isinstance(retry, AlreadyPlaced)
+    assert retry.quote.id == first.quote.id
+    assert [line.unit_price for line in retry.quote.lines] == [45000, 3500]
+    assert len(_quotes(session)) == 1
+    assert _counter(session) == 1
+
+
+def test_una_seleccion_vacia_no_guarda_nada(session: Session, ref: ReferenceCatalog) -> None:
+    link = _link(session)
+
+    result = _order(session, link, _selection(), seen_total=0)
+
+    assert result == EmptySelection()
+    assert _quotes(session) == []
+    assert _link_count(session, link) == 0
+
+
+def test_un_enlace_de_otro_negocio_no_cotiza_productos_ajenos(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    other = add_business(session, "Negocio B")
+    link = _link(session, business_id=other)
+
+    result = _order(session, link, _selection((str(ref.cafe_id), 1)), seen_total=3500)
+
+    assert result == ItemsUnavailable(labels=(UNAVAILABLE_FALLBACK,))
+    assert _quotes(session) == []
+
+
+def test_la_cotizacion_queda_en_el_negocio_del_enlace_con_su_numero(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    other = add_business(session, "Negocio B", last_quote_number=40)
+    other_ref = seed_reference_catalog(session, business_id=other)
+    link = _link(session, business_id=other)
+
+    result = _order(session, link, _selection((str(other_ref.cafe_id), 1)), seen_total=3500)
+
+    assert isinstance(result, CatalogQuoteSaved)
+    assert result.quote.business_id == other
+    assert result.quote.number == 41
+    assert [line.business_id for line in result.quote.lines] == [other]

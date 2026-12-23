@@ -7,13 +7,15 @@ cuántos. Nunca consulta la IA (FR-010).
 No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db` (ADR 0006).
 """
 
+import datetime
 import re
 from dataclasses import dataclass
 
 from sqlmodel import Session
 
 from app.models.catalog import QuotableItem
-from app.models.quote import MAX_QUANTITY
+from app.models.catalog_link import CatalogLink
+from app.models.quote import MAX_QUANTITY, DeliveryInput, Quote
 from app.services import catalog
 from app.services.quote_ai import MAX_LINES
 from app.services.quotes import item_key
@@ -72,6 +74,61 @@ class PricedSelection:
     def count(self) -> int:
         """Cuántas unidades lleva el cliente."""
         return sum(line.quantity for line in self.lines)
+
+
+# Resultado del pedido (contracts/catalog-links.md, research R5 y R6). Solo los dos primeros
+# llevan cotización; los demás no guardan nada.
+
+
+@dataclass(frozen=True)
+class CatalogQuoteSaved:
+    """Se guardó la cotización; el resumen va por `channel` al chat `chat_ref`."""
+
+    quote: Quote
+    channel: str
+    chat_ref: str
+    customer_username: str | None
+
+
+@dataclass(frozen=True)
+class AlreadyPlaced:
+    """El mismo «Pedir cotización» ya había guardado esta cotización (FR-011)."""
+
+    quote: Quote
+
+
+@dataclass(frozen=True)
+class PriceChanged:
+    """El total vigente no es el que vio el cliente: hay que confirmar otra vez (FR-009)."""
+
+    total: int
+
+
+@dataclass(frozen=True)
+class ItemsUnavailable:
+    """Algún ítem ya no se puede cotizar: se nombra y se quita (caso límite)."""
+
+    labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LinkLimitReached:
+    """El enlace ya tiene 5 cotizaciones (FR-012)."""
+
+
+@dataclass(frozen=True)
+class EmptySelection:
+    """No hay ningún ítem válido que pedir."""
+
+
+CatalogOrderResult = (
+    CatalogQuoteSaved
+    | AlreadyPlaced
+    | PriceChanged
+    | ItemsUnavailable
+    | LinkLimitReached
+    | EmptySelection
+)
 
 
 def parse_selection(values: list[str]) -> CatalogSelection:
@@ -142,14 +199,41 @@ def _unavailable_label(session: Session, key: str, *, business_id: int) -> str:
     return UNAVAILABLE_FALLBACK if variant is None else f"{product.name} — {variant.label}"
 
 
+def place_catalog_order(  # noqa: PLR0913  (todo por nombre, como quote_message)
+    session: Session,
+    link: CatalogLink,
+    selection: CatalogSelection,
+    *,
+    seen_total: int,
+    order_key: str,
+    delivery: DeliveryInput,
+    now: datetime.datetime,
+) -> CatalogOrderResult:
+    """Guarda la cotización del catálogo en una sola transacción, sin consultar la IA.
+
+    Orden (contracts/catalog-links.md): selección vacía, ítems no disponibles, precio cambiado,
+    contador del enlace (atómico), número y guardado. Un `order_key` repetido devuelve la
+    cotización que ya existía.
+    """
+    raise NotImplementedError
+
+
 __all__ = [
     "MAX_ITEMS",
     "MAX_QUANTITY",
     "UNAVAILABLE_FALLBACK",
+    "AlreadyPlaced",
+    "CatalogOrderResult",
+    "CatalogQuoteSaved",
     "CatalogSelection",
+    "EmptySelection",
+    "ItemsUnavailable",
+    "LinkLimitReached",
+    "PriceChanged",
     "PricedLine",
     "PricedSelection",
     "SelectedItem",
     "parse_selection",
+    "place_catalog_order",
     "price_selection",
 ]

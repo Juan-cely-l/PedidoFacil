@@ -108,15 +108,15 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 - [ ] T013 [US1] Rojo: esqueleto de `place_catalog_order` y de los tipos de `CatalogOrderResult`. Pruebas en `tests/unit/test_catalog_orders.py`:
   - (a) guarda con `origin = 'catalogo'`, `ai_outcome = 'not_used'` y el siguiente número del negocio, con todas las líneas listas, sin por revisar, y la entrega (escenario 6, SC-002);
-  - (b) **no consulta la IA**: la firma no recibe extractor, y una prueba con `create_app` y la IA desactivada completa el pedido (SC-003);
+  - (b) **no consulta la IA**: en `tests/unit/test_arquitectura_canales.py`, con `ast`, `app/services/catalog_orders.py` no importa `pydantic_ai`, `app.services.quote_ai` ni `app.services.quotes` (reemplaza la prueba de la firma, por decisión del autor). La prueba de punta a punta con la IA desactivada es A7 (q);
   - (c) el total vigente distinto de `seen_total` → `PriceChanged`, sin guardar ni subir el contador ni el número;
   - (d) un ítem que dejó de estar → `ItemsUnavailable` con su etiqueta, sin guardar;
-  - (e) **el mismo `order_key` dos veces → una sola cotización**: la segunda vez es `AlreadyPlaced` y el contador no cambia;
+  - (e) **el mismo `order_key` dos veces → una sola cotización**: la segunda vez es `AlreadyPlaced` y el contador no cambia. El `order_key` se comprueba **antes** que el límite y que el precio: el doble toque del quinto pedido da `AlreadyPlaced` y no `LinkLimitReached`, y reintentar un pedido ya guardado después de un cambio de precio da `AlreadyPlaced` con la cotización original;
   - (f) **el sexto pedido con el mismo enlace → `LinkLimitReached`**, y el número del negocio no cambia;
   - (g) selección vacía → `EmptySelection`;
   - (h) FR-021: con el enlace del negocio 2 y un ítem del negocio 1 → `ItemsUnavailable`.
 
-  En `tests/integration/test_catalog_links_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (i) 10 pedidos simultáneos con `order_key` distintos sobre un enlace con 0 dejan exactamente 5 cotizaciones y `quote_count = 5`.
+  En `tests/integration/test_catalog_links_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (i) 10 pedidos simultáneos con `order_key` distintos sobre un enlace con 0 dejan exactamente 5 cotizaciones y `quote_count = 5`; (j) 2 pedidos simultáneos con el **mismo** `order_key` dejan 1 cotización y 1 `AlreadyPlaced`, sin errores, con el contador en 1 y el número del negocio subido una sola vez.
 
   Fallo esperado: `NotImplementedError`.
 - [ ] T014 [US1] ⛔ ALTO del rojo A4. Commit.
@@ -124,7 +124,9 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 - [ ] T016 [US1] Mutación:
   - para (f) y (i): quitar `quote_count < 5` del `UPDATE` en PostgreSQL;
   - para (e): quitar el `UNIQUE (business_id, order_key)` del modelo o el manejo de `IntegrityError`;
-  - para (c): comparar con el total guardado en lugar del vigente.
+  - para (c): comparar con el total guardado en lugar del vigente;
+  - para (b): importar `app.services.quotes` en `catalog_orders.py`;
+  - para el orden: comprobar el `order_key` después del límite o del precio.
 
   Evidencia y commit.
 

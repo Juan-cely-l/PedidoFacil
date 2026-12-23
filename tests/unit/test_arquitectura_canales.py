@@ -61,3 +61,25 @@ def test_un_adaptador_de_canal_no_decide_la_regla_ni_reanaliza_el_mensaje(adapte
 
     assert _used_names(tree) & FORBIDDEN_NAMES == set()
     assert _imported_modules(tree) & FORBIDDEN_MODULES == set()
+
+
+# PED-118 (FR-010, SC-003): el pedido del catálogo no puede consultar la IA. No basta con que
+# no reciba un extractor: tampoco importa nada desde donde pudiera llegar a ella.
+
+AI_FREE_MODULES = [
+    "app/services/catalog_orders.py",
+]
+# El cliente de la IA y los servicios que la consultan (`quote_message` y `quote_channel_message`
+# viven en `app.services.quotes`).
+AI_MODULES = ("pydantic_ai", "app.services.quote_ai", "app.services.quotes")
+
+
+def _touches_ai(module: str) -> bool:
+    return any(module == ai or module.startswith(f"{ai}.") for ai in AI_MODULES)
+
+
+@pytest.mark.parametrize("path", AI_FREE_MODULES)
+def test_el_pedido_del_catalogo_no_importa_nada_que_consulte_la_ia(path: str) -> None:
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)
+
+    assert sorted(m for m in _imported_modules(tree) if _touches_ai(m)) == []

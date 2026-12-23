@@ -36,19 +36,25 @@ place_catalog_order(session, link: CatalogLink, selection, *, seen_total: int, o
 
 `place_catalog_order` hace todo en una sola transacción y en este orden:
 
-1. Selección vacía → `EmptySelection()`.
-2. Algún ítem ya no es cotizable → `ItemsUnavailable(labels)`.
-3. El total vigente es distinto de `seen_total` → `PriceChanged(total)`.
-4. El contador del enlace sube de forma atómica (`UPDATE … WHERE quote_count < 5 AND expires_at >
+1. Si ya existe una cotización del negocio con ese `order_key` → `AlreadyPlaced(quote)`. Va
+   primero (decisión del autor, 2026-12-23): reintentar un pedido ya guardado nunca cuenta como un
+   pedido nuevo ni se rechaza por el límite o por un precio que cambió después.
+2. Selección vacía → `EmptySelection()`.
+3. Algún ítem ya no es cotizable → `ItemsUnavailable(labels)`.
+4. El total vigente es distinto de `seen_total` → `PriceChanged(total)`.
+5. El contador del enlace sube de forma atómica (`UPDATE … WHERE quote_count < 5 AND expires_at >
    now RETURNING`). Si no devuelve fila → `LinkLimitReached()`.
-5. Se pide `next_quote_number` y se guarda la cotización:
+6. Se pide `next_quote_number` y se guarda la cotización:
    - `origin = 'catalogo'`, `ai_outcome = 'not_used'`, `order_key` y `catalog_link_id` (sin llave foránea);
    - todas las líneas `lista`, con la etiqueta y el precio del catálogo vigente;
    - la entrega validada como `DeliveryInput`.
-6. Si `order_key` ya existía (restricción única) → rollback y `AlreadyPlaced(quote existente)`.
-7. Si todo sale bien → `CatalogQuoteSaved(quote, channel, chat_ref, customer_username)`.
+7. Si dos pedidos con el mismo `order_key` llegaron a la vez y la restricción única rechaza el
+   segundo → rollback (también del contador y del número) y `AlreadyPlaced(quote existente)`.
+8. Si todo sale bien → `CatalogQuoteSaved(quote, channel, chat_ref, customer_username)`.
 
-- **IA**: nunca se consulta, y funciona con la IA desactivada (FR-010, SC-003).
+- **IA**: nunca se consulta, y funciona con la IA desactivada (FR-010, SC-003). El módulo no
+  importa `pydantic_ai`, `app.services.quote_ai` ni `app.services.quotes`, y una prueba de
+  arquitectura lo comprueba.
 - **Precios**: salen de `list_quotable_items` del negocio del enlace (FR-009, FR-021). Ningún
   precio ni total llega del formulario, salvo `seen_total`, que solo compara.
 
