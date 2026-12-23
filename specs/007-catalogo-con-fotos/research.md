@@ -36,16 +36,18 @@ Fuentes externas consultadas el 2026-12-23:
   texto. Así no se revela si el enlace existió.
 - **Borrado del chat sin cron**: al vencer, la fila **entera** se borra con
   `DELETE FROM catalog_link WHERE expires_at <= :now`, que corre en la misma transacción de cada
-  emisión de un enlace, de cada apertura del catálogo **y al arrancar la aplicación** (`lifespan`).
-  No hay nada que vigilar. El chat y el @usuario viven solo en esa fila, y ninguna otra tabla los
-  copia.
-  - **Por qué también al arrancar**: el servicio gratuito se apaga a los 15 minutos sin tráfico y
-    «might restart a Free web service at any time» ([Render](https://render.com/docs/free),
-    consultado el 2026-12-23). Cada arranque es un momento seguro para limpiar, aunque nadie
-    escriba al bot.
+  emisión de un enlace y de cada apertura del catálogo, que es cuando hay uso real. No hay nada
+  que vigilar. El chat y el @usuario viven solo en esa fila, y ninguna otra tabla los copia.
+  - **Descartado: borrar también al arrancar la aplicación** (`lifespan`). Se propuso el
+    2026-12-23 y se retiró el mismo día por decisión del autor. La especificación 001 decidió que
+    las consultas automáticas no toquen la base, «de modo que la base puede suspenderse cuando no
+    hay uso real» ([SC-008](../001-ambientes-health-check/spec.md)). Un arranque no es uso real:
+    Render reinicia el servicio gratuito cuando quiere, y un `DELETE` en cada arranque despertaría
+    a Neon sin motivo. Lo protege la prueba existente de PED-102
+    `test_sin_la_variable_el_arranque_no_toca_la_base_ni_registra_nada`.
   - **Desvío frente a FR-005** («DEBE borrarse cuando venza el enlace»): el borrado no ocurre en el
-    instante del vencimiento, sino en el primero de estos eventos: una emisión, una apertura del
-    catálogo o un arranque de la aplicación. **Motivo**: borrar exactamente a la hora exige un
+    instante del vencimiento, sino en el primero de estos eventos: una emisión o una apertura del
+    catálogo. **Motivo**: borrar exactamente a la hora exige un
     proceso programado, y el plan gratuito de Render no lo da para el servicio web; una tarea de
     GitHub Actions exigiría tocar `.github/`. Mientras tanto, el dato no se puede usar: un enlace
     vencido responde como inexistente y no se usa para enviar nada. El desvío se documenta en

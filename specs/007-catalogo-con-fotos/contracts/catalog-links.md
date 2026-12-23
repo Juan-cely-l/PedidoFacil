@@ -14,7 +14,7 @@ LINK_MAX_QUOTES = 5                          # FR-012
 issue_link(session, *, business_id, channel: Literal["telegram", "whatsapp"], chat_ref: str,
            customer_username: str | None, now: datetime) -> str      # el token, una sola vez
 resolve_link(session, token: str, *, now: datetime) -> CatalogLink | None
-purge_expired_links(session, *, now: datetime) -> int                # filas borradas; también en el lifespan
+purge_expired_links(session, *, now: datetime) -> int                # filas borradas
 ```
 
 - **`issue_link`**: borra primero los enlaces vencidos y luego crea uno nuevo. Guarda solo

@@ -26,8 +26,8 @@ VIII). Todas las migraciones son aditivas ([research](research.md) R11).
 2. **Vigencia**: mientras `now < expires_at`, el enlace muestra el catálogo y admite hasta 5
    cotizaciones.
 3. **Vencimiento**: el enlace se comporta como inexistente.
-4. **Borrado**: la siguiente emisión o apertura de cualquier enlace, o el siguiente arranque de la
-   aplicación, borra la fila entera (R1). El chat y el @usuario solo existen en esta tabla.
+4. **Borrado**: la siguiente emisión o apertura de cualquier enlace borra la fila entera (R1). El
+   chat y el @usuario solo existen en esta tabla.
 
 ### `quote` (cambia)
 

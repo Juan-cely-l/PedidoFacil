@@ -84,9 +84,10 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (e) **el chat ya no existe después del vencimiento**: emitir, avanzar 23 h, abrir cualquier otro enlace y comprobar que la fila con ese `chat_ref` ya no está;
   - (f) el enlace guarda su negocio, y un enlace del negocio 2 resuelve con `business_id = 2`;
   - (g) los logs no contienen el token, el hash, el chat ni el usuario;
-  - (h) **al arrancar la aplicación** (`lifespan`), los enlaces vencidos se borran: con un enlace vencido en la base, `TestClient(create_app(...))` lo elimina sin que nadie abra nada.
+  - (h) ~~al arrancar la aplicación se borran los vencidos~~: **retirada** el 2026-12-23 (c88a536). Choca con la especificación 001, SC-008 (el arranque no toca la base, para que Neon pueda suspenderse); el borrado queda al emitir y al abrir un enlace (research R1);
+  - (i) en `tests/integration/test_catalog_links_postgres.py` (se omite sin `TEST_POSTGRES_URL`): con time-machine y fechas con zona, el enlace sirve a las 23 h menos 1 s, ya no sirve a las 23 h, y el borrado conserva el vigente.
 
-  Fallo esperado: `NotImplementedError`, y en (h) la fila sigue ahí.
+  Fallo esperado: `NotImplementedError`.
 - [ ] T007 [US1] ⛔ ALTO del rojo A2. Commit.
 - [ ] T008 [US1] Verde de los enlaces. Commit.
 - [ ] T009 [US1] Mutación de las regresiones de A2, si alguna pasó antes del verde (por ejemplo (d), con `None` del esqueleto). Evidencia y commit.
