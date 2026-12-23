@@ -232,17 +232,17 @@ numeración no se repite bajo concurrencia.
 
 ### Pruebas del ciclo 3 (rojo) ⚠️
 
-- [ ] T050 [P] [US2] En `tests/integration/test_quote_pages.py`, con un negocio 2 que tiene dos cotizaciones creadas antes, para que la n.º 1 del negocio 1 tenga `id` 3: la lista muestra «Cotización n.º 1» y enlaza `/cotizaciones/1`; el detalle de `/cotizaciones/1` muestra «Cotización n.º 1» en el título y el `<h1>`, y sus formularios apuntan a `/cotizaciones/1/lineas…` y `/cotizaciones/1/entrega`; `/cotizaciones/<número que solo existe en el negocio 2>` responde 404. **Rojo esperado**: `AssertionError`: aparece `3` (la plantilla usa `quote.id`). La prueba del 404 probablemente ya pase tras el ciclo 2; se declara como regresión en su docstring y se avisa en el ⛔ ALTO. **Ampliación** (inventario del 2026-12-22): las redirecciones después de cotizar y de cada formulario del detalle (agregar, editar y eliminar línea, entrega) llevan a `/cotizaciones/1` y no a `/cotizaciones/3`; ya pasan por el ciclo 2 (23cf9c7, `_to_detail` con `quote_number`) y quedan como regresión, verificada por mutación en el verde.
-- [ ] T051 [P] [US2] En `tests/integration/test_catalog_pages.py`: `/productos/<id de un producto del negocio 2>` responde 404 (la ruta del catálogo es `/productos`) y el formulario de variante sobre él también. **Rojo esperado**: probablemente pasa ya (regresión); se avisa en el ⛔ ALTO.
-- [ ] T052 [P] [US2] En `tests/unit/test_telegram_replies.py` y `tests/integration/test_telegram_webhook.py`: el aviso al dueño dice «Cotización n.º 1 por Telegram» y enlaza `<base>/cotizaciones/1` para una cotización con `number = 1` e `id = 3`. **Rojo esperado**: `AssertionError`: `owner_notice` usa `quote.id`.
-- [ ] T053 [US2] Ejecutar `uv run pytest` y comprobar las razones; listar cuáles pruebas de regresión pasan ya.
-- [ ] T054 [US2] **⛔ ALTO**: el autor revisa el rojo del ciclo 3. Con su aprobación, commit `test(PED-112): la web y el bot muestran el número por negocio`.
+- [x] T050 [P] [US2] En `tests/integration/test_quote_pages.py`, con un negocio 2 que tiene dos cotizaciones creadas antes, para que la n.º 1 del negocio 1 tenga `id` 3: la lista muestra «Cotización n.º 1» y enlaza `/cotizaciones/1`; el detalle de `/cotizaciones/1` muestra «Cotización n.º 1» en el título y el `<h1>`, y sus formularios apuntan a `/cotizaciones/1/lineas…` y `/cotizaciones/1/entrega`; `/cotizaciones/<número que solo existe en el negocio 2>` responde 404. **Rojo esperado**: `AssertionError`: aparece `3` (la plantilla usa `quote.id`). La prueba del 404 probablemente ya pase tras el ciclo 2; se declara como regresión en su docstring y se avisa en el ⛔ ALTO. **Ampliación** (inventario del 2026-12-22): las redirecciones después de cotizar y de cada formulario del detalle (agregar, editar y eliminar línea, entrega) llevan a `/cotizaciones/1` y no a `/cotizaciones/3`; ya pasan por el ciclo 2 (23cf9c7, `_to_detail` con `quote_number`) y quedan como regresión, verificada por mutación en el verde.
+- [x] T051 [P] [US2] En `tests/integration/test_catalog_pages.py`: `/productos/<id de un producto del negocio 2>` responde 404 (la ruta del catálogo es `/productos`) y el formulario de variante sobre él también. **Rojo esperado**: probablemente pasa ya (regresión); se avisa en el ⛔ ALTO.
+- [x] T052 [P] [US2] En `tests/unit/test_telegram_replies.py` y `tests/integration/test_telegram_webhook.py`: el aviso al dueño dice «Cotización n.º 1 por Telegram» y enlaza `<base>/cotizaciones/1` para una cotización con `number = 1` e `id = 3`. **Rojo esperado**: `AssertionError`: `owner_notice` usa `quote.id`.
+- [x] T053 [US2] Ejecutar `uv run pytest` y comprobar las razones; listar cuáles pruebas de regresión pasan ya.
+- [x] T054 [US2] **⛔ ALTO**: el autor revisa el rojo del ciclo 3. Con su aprobación, commit `test(PED-112): la web y el bot muestran el número por negocio`.
 
 ### Implementación del ciclo 3 (verde)
 
-- [ ] T055 [US2] En `app/templates/quotes/list.html` y `app/templates/quotes/detail.html`, `quote.number` en lugar de `quote.id` en textos, enlaces y `action` de formularios. En `app/services/telegram_replies.py`, `owner_notice` usa `quote.number` en el texto y el enlace. Los registros (`logger`) siguen con el `id` interno (research R5).
-- [ ] T056 [US2] Ejecutar `uv run pytest`, `ruff check`, `ruff format` y `mypy`; con todo en verde, commit `feat(PED-112): número de cotización por negocio en la web y el bot`.
-- [ ] T057 [US2] Refactor si hace falta; commit `refactor(PED-112): …`.
+- [x] T055 [US2] En `app/templates/quotes/list.html` y `app/templates/quotes/detail.html`, `quote.number` en lugar de `quote.id` en textos, enlaces y `action` de formularios. En `app/services/telegram_replies.py`, `owner_notice` usa `quote.number` en el texto y el enlace. Los registros (`logger`) siguen con el `id` interno (research R5).
+- [x] T056 [US2] Ejecutar `uv run pytest`, `ruff check`, `ruff format` y `mypy`; con todo en verde, commit `feat(PED-112): número de cotización por negocio en la web y el bot`.
+- [x] T057 [US2] Refactor si hace falta; commit `refactor(PED-112): …`. **Sin refactor** (2026-12-22): la revisión del verde no encontró duplicación que lo pida.
 
 **Punto de control**: historias 1 y 2 completas.
 
@@ -250,9 +250,9 @@ numeración no se repite bajo concurrencia.
 
 ## Fase 5: Pulido y transversales
 
-- [ ] T058 Revisar `docs/despliegue.md` y agregar una nota de despliegue de PED-112: desplegar sin tráfico; crear antes una rama de respaldo de producción en Neon; el `downgrade` solo funciona con un negocio. Cada afirmación sobre Render lleva su fuente y fecha (https://render.com/docs/deploys y https://render.com/docs/free, consultados el 2026-12-08). Commit `docs(PED-112): …`.
-- [ ] T059 Comprobar la cobertura (≥ 80 % con ramas) y que la suite completa pasa con un solo negocio sin cambios de comportamiento (SC-003). Ejecutar una vez más T036 contra el PostgreSQL local y anotar el resultado para el PR.
-- [ ] T060 Si la migración cambió después de T028, repetir T027–T029 (con 🔑 PERMISO). Preparar el resumen para el PR: evidencia de Neon (T029), salida de T039 y lista de commits. **No** hacer push ni abrir el PR sin que el autor lo pida.
+- [x] T058 Revisar `docs/despliegue.md` y agregar una nota de despliegue de PED-112: desplegar sin tráfico; crear antes una rama de respaldo de producción en Neon; el `downgrade` solo funciona con un negocio. Cada afirmación sobre Render lleva su fuente y fecha (https://render.com/docs/deploys y https://render.com/docs/free, consultados el 2026-12-08). Commit `docs(PED-112): …`. Las dos páginas se volvieron a consultar el 2026-12-22 y dicen lo mismo; la nota de `docs/despliegue.md` lleva esa fecha.
+- [x] T059 Comprobar la cobertura (≥ 80 % con ramas) y que la suite completa pasa con un solo negocio sin cambios de comportamiento (SC-003). Ejecutar una vez más T036 contra el PostgreSQL local y anotar el resultado para el PR. Resultado (2026-12-22): 948 pasan, 1 omitida, 99,68 %; T036 pasa contra PostgreSQL 18.7.
+- [x] T060 Si la migración cambió después de T028, repetir T027–T029 (con 🔑 PERMISO). Preparar el resumen para el PR: evidencia de Neon (T029), salida de T039 y lista de commits. **No** hacer push ni abrir el PR sin que el autor lo pida. La migración no cambió después de T028 (`git diff 3294760..HEAD -- migrations/` vacío): no hace falta repetir la verificación en Neon.
 
 ---
 
