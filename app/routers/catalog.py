@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from sqlmodel import Session
 
 from app.db import get_session
+from app.dependencies import BusinessIdDep
 from app.models.catalog import Product, ProductInput, VariantInput, VariantKind
 from app.services import catalog
 from app.templating import templates
@@ -67,11 +68,12 @@ def _product_form(
 
 
 @router.get("", response_class=HTMLResponse)
-def list_products(request: Request, session: SessionDep) -> HTMLResponse:
-    """Listado de productos activos, ordenado por nombre."""
-    return templates.TemplateResponse(
-        request, "catalog/list.html", {"products": catalog.list_products(session)}
-    )
+def list_products(
+    request: Request, session: SessionDep, business_id: BusinessIdDep
+) -> HTMLResponse:
+    """Listado de productos activos del negocio, ordenado por nombre."""
+    products = catalog.list_products(session, business_id=business_id)
+    return templates.TemplateResponse(request, "catalog/list.html", {"products": products})
 
 
 @router.get("/nuevo", response_class=HTMLResponse)
@@ -90,7 +92,10 @@ def new_product(request: Request) -> HTMLResponse:
     },
 )
 def create_product(
-    request: Request, session: SessionDep, submitted: Annotated[ProductForm, Form()]
+    request: Request,
+    session: SessionDep,
+    business_id: BusinessIdDep,
+    submitted: Annotated[ProductForm, Form()],
 ) -> Response:
     """Crea el producto y redirige a su detalle."""
     form = submitted.model_dump()
@@ -101,7 +106,7 @@ def create_product(
             request, form, _field_errors(error), status.HTTP_422_UNPROCESSABLE_CONTENT
         )
     try:
-        product = catalog.create_product(session, data)
+        product = catalog.create_product(session, data, business_id=business_id)
     except catalog.DuplicateProductError:
         return _product_form(
             request, form, {"name": DUPLICATE_PRODUCT_MESSAGE}, status.HTTP_409_CONFLICT
@@ -117,9 +122,11 @@ def create_product(
     response_class=HTMLResponse,
     responses={status.HTTP_404_NOT_FOUND: {"description": PRODUCT_NOT_FOUND_MESSAGE}},
 )
-def product_detail(request: Request, session: SessionDep, product_id: int) -> HTMLResponse:
+def product_detail(
+    request: Request, session: SessionDep, business_id: BusinessIdDep, product_id: int
+) -> HTMLResponse:
     """Detalle del producto con sus variantes y el formulario para agregar una."""
-    product = _get_product_or_404(session, product_id)
+    product = _get_product_or_404(session, product_id, business_id=business_id)
     return _detail(request, product, VariantForm().model_dump(), {})
 
 
@@ -136,6 +143,7 @@ def product_detail(request: Request, session: SessionDep, product_id: int) -> HT
 def add_variant(
     request: Request,
     session: SessionDep,
+    business_id: BusinessIdDep,
     product_id: int,
     submitted: Annotated[VariantForm, Form()],
 ) -> Response:
@@ -144,16 +152,16 @@ def add_variant(
     try:
         data = VariantInput.model_validate(form)
     except ValidationError as error:
-        product = _get_product_or_404(session, product_id)
+        product = _get_product_or_404(session, product_id, business_id=business_id)
         return _detail(
             request, product, form, _field_errors(error), status.HTTP_422_UNPROCESSABLE_CONTENT
         )
     try:
-        catalog.add_variant(session, product_id, data)
+        catalog.add_variant(session, product_id, data, business_id=business_id)
     except catalog.ProductNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
     except catalog.DuplicateVariantError:
-        product = _get_product_or_404(session, product_id)
+        product = _get_product_or_404(session, product_id, business_id=business_id)
         return _detail(
             request, product, form, {"value": DUPLICATE_VARIANT_MESSAGE}, status.HTTP_409_CONFLICT
         )
@@ -163,9 +171,10 @@ def add_variant(
     )
 
 
-def _get_product_or_404(session: Session, product_id: int) -> Product:
+def _get_product_or_404(session: Session, product_id: int, *, business_id: int) -> Product:
+    """El producto del negocio; uno de otro negocio da 404, igual que uno inexistente (FR-013)."""
     try:
-        return catalog.get_product(session, product_id)
+        return catalog.get_product(session, product_id, business_id=business_id)
     except catalog.ProductNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
 

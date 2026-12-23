@@ -3,6 +3,7 @@
 Importar este paquete registra todas las tablas en `SQLModel.metadata` (lo usa Alembic).
 """
 
+from app.models.business import Business
 from app.models.catalog import (
     Product,
     ProductInput,
@@ -23,6 +24,7 @@ from app.models.quote import (
 
 __all__ = [
     "AiOutcome",
+    "Business",
     "DeliveryMode",
     "LineStatus",
     "Product",

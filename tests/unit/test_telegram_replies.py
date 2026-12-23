@@ -177,6 +177,8 @@ def _pending(text: str, reason: ReviewReason, product_id: int | None = None) -> 
 def _quote(*lines: QuoteLine, outcome: AiOutcome = AiOutcome.OK) -> Quote:
     return Quote(
         id=QUOTE_ID,
+        business_id=1,
+        number=QUOTE_ID,
         customer_message="mensaje del cliente",
         created_at=datetime.datetime(2026, 11, 24, 15, tzinfo=datetime.UTC),
         ai_outcome=outcome,
@@ -333,3 +335,19 @@ def test_sin_usuario_el_aviso_lo_dice_en_vez_de_omitirlo() -> None:
     assert notice is not None
     assert "El cliente no tiene usuario de Telegram" in notice
     assert "@" not in notice
+
+
+# PED-112, ciclo 3 (T052): el aviso al dueño lleva el número por negocio, nunca el id.
+
+
+def test_el_aviso_al_duenio_usa_el_numero_y_no_el_id() -> None:
+    quote = _quote(_pending("empanadas", ReviewReason.NO_RECONOCIDO))
+    quote.id, quote.number = 3, 1
+
+    notice = owner_notice(quote, BASE_URL, customer_username="ana_reposteria")
+
+    assert notice is not None
+    assert notice.splitlines()[0].startswith("Cotización n.º 1 por Telegram")
+    assert notice.splitlines()[-1] == f"Revísala: {BASE_URL}/cotizaciones/1"
+    assert "n.º 3" not in notice
+    assert "/cotizaciones/3" not in notice

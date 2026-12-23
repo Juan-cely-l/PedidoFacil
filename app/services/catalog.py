@@ -30,43 +30,58 @@ class DuplicateVariantError(Exception):
     """El producto ya tiene una variante activa con ese tipo y valor."""
 
 
-def create_product(session: Session, data: ProductInput) -> Product:
-    """Crea un producto activo, si no hay otro activo con el mismo nombre."""
+def create_product(session: Session, data: ProductInput, *, business_id: int) -> Product:
+    """Crea un producto activo del negocio, si no hay otro activo con el mismo nombre."""
     product = Product(
+        business_id=business_id,
         name=data.name,
         name_key=normalize_key(data.name),
         description=data.description,
         price=data.price,
         tracks_inventory=data.tracks_inventory,
     )
-    _ensure_unique_name(session, product.name_key)
+    _ensure_unique_name(session, product.name_key, business_id=business_id)
     return _save(session, product, DuplicateProductError(product.name_key))
 
 
-def list_products(session: Session, *, include_inactive: bool = False) -> list[Product]:
-    """Productos del catálogo ordenados por nombre."""
-    return repository.list_products(session, include_inactive=include_inactive)
+def list_products(
+    session: Session, *, business_id: int, include_inactive: bool = False
+) -> list[Product]:
+    """Productos del catálogo del negocio ordenados por nombre."""
+    return repository.list_products(
+        session, business_id=business_id, include_inactive=include_inactive
+    )
 
 
-def get_product(session: Session, product_id: int) -> Product:
-    """Producto por id."""
-    product = repository.get_product(session, product_id)
+def get_product(session: Session, product_id: int, *, business_id: int) -> Product:
+    """Producto del negocio por id; uno de otro negocio responde como inexistente (FR-013)."""
+    product = repository.get_product(session, product_id, business_id=business_id)
     if product is None:
         raise ProductNotFoundError(product_id)
     return product
 
 
-def add_variant(session: Session, product_id: int, data: VariantInput) -> ProductVariant:
-    """Agrega una variante activa al producto, si no tiene otra activa igual."""
-    get_product(session, product_id)
+def add_variant(
+    session: Session, product_id: int, data: VariantInput, *, business_id: int
+) -> ProductVariant:
+    """Agrega una variante activa al producto, si no tiene otra activa igual.
+
+    El producto se busca dentro del negocio: uno de otro negocio responde como inexistente
+    (FR-013). Que la variante sea del negocio de su producto lo impone, además, la base con la
+    llave compuesta `fk_variant_product_business` (FR-003).
+    """
+    get_product(session, product_id, business_id=business_id)
     variant = ProductVariant(
+        business_id=business_id,
         product_id=product_id,
         kind=data.kind.value,
         value=data.value,
         value_key=normalize_key(data.value),
         price=data.price,
     )
-    if repository.find_active_variant(session, product_id, variant.kind, variant.value_key):
+    if repository.find_active_variant(
+        session, product_id, variant.kind, variant.value_key, business_id=business_id
+    ):
         raise DuplicateVariantError(variant.value_key)
     return _save(session, variant, DuplicateVariantError(variant.value_key))
 
@@ -76,14 +91,14 @@ def effective_price(product: Product, variant: ProductVariant) -> int:
     return variant.price if variant.price is not None else product.price
 
 
-def list_quotable_items(session: Session) -> list[QuotableItem]:
-    """Lo que se puede cotizar hoy, con su precio efectivo: la única fuente de precios.
+def list_quotable_items(session: Session, *, business_id: int) -> list[QuotableItem]:
+    """Lo que el negocio puede cotizar hoy, con su precio efectivo: la única fuente de precios.
 
     Un producto con variantes activas se cotiza solo por ellas, para que el cliente elija
     siempre una presentación; sin variantes activas, se cotiza como producto (R10).
     """
     items: list[QuotableItem] = []
-    for product in repository.list_active_products_with_variants(session):
+    for product in repository.list_active_products_with_variants(session, business_id=business_id):
         product_id = _required_id(product.id)
         variants = [variant for variant in product.variants if variant.is_active]
         if not variants:
@@ -107,9 +122,9 @@ def list_quotable_items(session: Session) -> list[QuotableItem]:
     return sorted(items, key=lambda item: normalize_key(item.label))
 
 
-def _ensure_unique_name(session: Session, name_key: str) -> None:
+def _ensure_unique_name(session: Session, name_key: str, *, business_id: int) -> None:
     """Verificación previa, para dar un mensaje claro antes de tocar la base."""
-    if repository.find_active_product_by_key(session, name_key):
+    if repository.find_active_product_by_key(session, name_key, business_id=business_id):
         raise DuplicateProductError(name_key)
 
 

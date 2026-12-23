@@ -340,6 +340,8 @@ def test_los_no_reconocidos_del_banco_no_afectan_a_los_reconocidos_ni_suman(
 
     assert [(line.product_id, line.review_reason, line.unit_price) for line in lines] == expected
     quote = Quote(
+        business_id=1,
+        number=1,
         customer_message="mensaje del banco",
         created_at=datetime.datetime(2026, 11, 22, tzinfo=datetime.UTC),
         ai_outcome=AiOutcome.OK,

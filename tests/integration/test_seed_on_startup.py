@@ -6,10 +6,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, select
 
 from app.config import Settings
 from app.models.catalog import Product
+from tests.doubles import create_test_schema
 
 
 def _app(settings: Settings) -> FastAPI:
@@ -17,7 +18,7 @@ def _app(settings: Settings) -> FastAPI:
 
     application = create_app(settings)
     # En producción las tablas las crea Alembic antes de arrancar; aquí, create_all.
-    SQLModel.metadata.create_all(application.state.engine)
+    create_test_schema(application.state.engine)
     return application
 
 

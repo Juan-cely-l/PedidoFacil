@@ -4,13 +4,18 @@ import re
 
 import httpx2  # el cliente HTTP que usa TestClient (llega con fastapi[standard])
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
 from app.models.catalog import (
     PRICE_GROUPING_MESSAGE,
     PRICE_INVALID_MESSAGE,
     PRICE_TOO_HIGH_MESSAGE,
+    ProductInput,
 )
+from app.services import catalog
+from tests.doubles import add_business
 
 DUPLICATE_PRODUCT_MESSAGE = "Ya existe un producto activo con ese nombre"
 DUPLICATE_VARIANT_MESSAGE = "Ese producto ya tiene una variante activa con ese tipo y valor"
@@ -215,3 +220,30 @@ def test_detalle_ofrece_los_cinco_tipos_de_variante(client: TestClient) -> None:
         ("tamano", "Tamaño"),
     ]:
         assert f'<option value="{kind}">{label}</option>' in html
+
+
+# PED-112, ciclo 3 (T051): un producto de otro negocio responde como inexistente (FR-013).
+
+
+def test_un_producto_de_otro_negocio_responde_como_inexistente(
+    client: TestClient, auth_app: FastAPI
+) -> None:
+    """El detalle y el formulario de variante de un producto del negocio 2 dan 404, igual que
+    uno que no existe.
+
+    Sin rojo natural; lo cubrió el ciclo 2 (23cf9c7), que busca el producto dentro del
+    negocio. Queda como regresión. Verificada por mutación el 2026-12-22: sin el filtro por
+    negocio en `get_product`, falla con `assert 200 == 404`.
+    """
+    with Session(auth_app.state.engine) as session:
+        other = add_business(session, "Negocio 2")
+        foreign = catalog.create_product(
+            session, ProductInput(name="Brownie", price=5000), business_id=other
+        )
+    foreign_path, missing_path = f"/productos/{foreign.id}", "/productos/999"
+
+    assert client.get(foreign_path).status_code == 404
+    assert client.get(foreign_path).json() == client.get(missing_path).json()
+    variant = add_variant(client, foreign_path)
+    assert variant.status_code == 404
+    assert variant.json() == add_variant(client, missing_path).json()

@@ -12,7 +12,7 @@ from typing import Annotated
 from pydantic import BaseModel, StringConstraints, field_validator
 from pydantic import Field as InputField
 from pydantic_core import PydanticCustomError
-from sqlalchemy import CheckConstraint, Column, DateTime
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 MESSAGE_MAX_LENGTH = 2000
@@ -79,9 +79,18 @@ class Quote(SQLModel, table=True):
             f"delivery_mode IS NULL OR delivery_mode IN ({_sql_values(DeliveryMode)})",
             name="ck_quote_delivery_mode",
         ),
+        ForeignKeyConstraint(
+            ["business_id"], ["business.id"], name="fk_quote_business", ondelete="RESTRICT"
+        ),
+        UniqueConstraint("id", "business_id", name="uq_quote_id_business"),
+        # Número por negocio (FR-005): lo asigna `next_quote_number`; la base rechaza repetirlo.
+        UniqueConstraint("business_id", "number", name="uq_quote_business_number"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
+    business_id: int
+    # Consecutivo de la cotización dentro de su negocio (FR-005). Las URL siguen usando `id`.
+    number: int
     status: str = Field(default=QuoteStatus.BORRADOR, max_length=12)
     customer_message: str = Field(max_length=MESSAGE_MAX_LENGTH)
     # La lista se ordena por fecha de creación, de la más reciente a la más antigua.
@@ -133,19 +142,41 @@ class QuoteLine(SQLModel, table=True):
             "OR (status = 'por_revisar' AND unit_price IS NULL AND review_reason IS NOT NULL)",
             name="ck_quote_line_invariant",
         ),
+        ForeignKeyConstraint(
+            ["business_id"], ["business.id"], name="fk_quote_line_business", ondelete="RESTRICT"
+        ),
+        # La línea, su cotización y sus ítems son del mismo negocio: lo impone la base (FR-003).
+        # Con product_id o variant_id nulos (línea por revisar) la llave no se verifica.
+        ForeignKeyConstraint(
+            ["quote_id", "business_id"],
+            ["quote.id", "quote.business_id"],
+            name="fk_quote_line_quote_business",
+            ondelete="CASCADE",
+        ),
+        # RESTRICT: el catálogo nunca se borra, solo se desactiva (research.md R9 de PED-16).
+        ForeignKeyConstraint(
+            ["product_id", "business_id"],
+            ["product.id", "product.business_id"],
+            name="fk_quote_line_product_business",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["variant_id", "business_id"],
+            ["product_variant.id", "product_variant.business_id"],
+            name="fk_quote_line_variant_business",
+            ondelete="RESTRICT",
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
-    quote_id: int = Field(foreign_key="quote.id", ondelete="CASCADE", index=True)
+    business_id: int
+    quote_id: int = Field(index=True)
     position: int
     customer_text: str | None = Field(default=None, max_length=CUSTOMER_TEXT_MAX_LENGTH)
     status: str = Field(max_length=12)
     review_reason: str | None = Field(default=None, max_length=20)
-    # RESTRICT: el catálogo nunca se borra, solo se desactiva (research.md R9).
-    product_id: int | None = Field(default=None, foreign_key="product.id", ondelete="RESTRICT")
-    variant_id: int | None = Field(
-        default=None, foreign_key="product_variant.id", ondelete="RESTRICT"
-    )
+    product_id: int | None = None
+    variant_id: int | None = None
     # Copiados del catálogo al cotizar o al cambiar el ítem; no cambian si el catálogo cambia.
     label: str | None = Field(default=None, max_length=LABEL_MAX_LENGTH)
     unit_price: int | None = None

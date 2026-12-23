@@ -9,7 +9,7 @@
 <ul>
   {% for row in rows %}
   <li>
-    <a href="/cotizaciones/{{ row.quote.id }}">Cotización n.º {{ row.quote.id }}</a>
+    <a href="/cotizaciones/{{ row.quote.number }}">Cotización n.º {{ row.quote.number }}</a>
     · {{ row.quote.created_at | colombia }}
     · {{ row.quote.status | capitalize }}
     · {{ row.total | cop }}

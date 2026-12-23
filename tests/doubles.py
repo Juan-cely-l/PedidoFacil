@@ -2,12 +2,14 @@
 
 import asyncio
 import base64
+import datetime
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
 import httpx2  # el cliente HTTP de TestClient (llega con fastapi[standard])
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 from itsdangerous import BadSignature, TimestampSigner
@@ -21,11 +23,15 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session
+from sqlmodel import Session, SQLModel
 from starlette.responses import RedirectResponse, Response
 
+from app.models.business import Business
 from app.models.catalog import ProductInput, VariantInput, VariantKind
+from app.models.quote import AiOutcome, Quote
+from app.repositories import quotes as quotes_repository
 from app.services import catalog
 from app.services.identity import LoginFailed, VerifiedIdentity
 from app.services.quote_ai import QuoteExtraction
@@ -225,6 +231,67 @@ def line_payload(
     }
 
 
+# PED-112: negocios en las pruebas (tasks.md, convenciones).
+MAIN_BUSINESS_ID = 1
+MAIN_BUSINESS_NAME = "Negocio principal"
+
+
+def create_test_schema(engine: Engine) -> None:
+    """Tablas de los modelos más el negocio 1, como los deja la migración en una base nueva.
+
+    `create_all` solo se usa en las pruebas; en la app las tablas las crea Alembic.
+    """
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Business(id=MAIN_BUSINESS_ID, name=MAIN_BUSINESS_NAME, last_quote_number=0))
+        session.commit()
+
+
+def add_business(session: Session, name: str, *, last_quote_number: int = 0) -> int:
+    """Crea un negocio de prueba y devuelve su id."""
+    business = Business(name=name, last_quote_number=last_quote_number)
+    session.add(business)
+    session.commit()
+    session.refresh(business)
+    return _id(business.id)
+
+
+def take_quote_number(session: Session, business_id: int = MAIN_BUSINESS_ID) -> int:
+    """Número para una cotización fabricada a mano en una prueba, sin pasar por el servicio.
+
+    Llama a la función de producción que asigna el número (`next_quote_number`) en lugar de
+    copiar su instrucción: con una copia de la lógica, la suite seguiría verde si producción
+    empezara a duplicar números. No confirma; confirma quien guarda la cotización.
+    """
+    return quotes_repository.next_quote_number(session, business_id=business_id)
+
+
+# PED-112, ciclo 3: cotizaciones cuyo id no coincide con su número.
+OTHER_BUSINESS_QUOTES = 2
+
+
+def occupy_first_quote_ids(session: Session) -> int:
+    """Crea el negocio 2 con dos cotizaciones (n.º 1 y 2) y devuelve su id.
+
+    Ocupan los `id` 1 y 2: la primera cotización del negocio 1 que se cree después tiene la
+    n.º 1 y el `id` 3. Con eso, una página o un aviso que mostrara el `id` en lugar del número
+    no pasa por casualidad. Sin líneas: solo hacen falta sus `id`.
+    """
+    business_id = add_business(session, "Negocio 2")
+    for _ in range(OTHER_BUSINESS_QUOTES):
+        session.add(
+            Quote(
+                business_id=business_id,
+                number=take_quote_number(session, business_id),
+                customer_message="mensaje de otro negocio",
+                created_at=datetime.datetime(2026, 11, 18, 9, tzinfo=datetime.UTC),
+                ai_outcome=AiOutcome.OK,
+            )
+        )
+        session.commit()
+    return business_id
+
+
 @dataclass(frozen=True)
 class ReferenceCatalog:
     """Ids del catálogo de referencia de las pruebas de cotización (tasks.md, convenciones)."""
@@ -235,24 +302,71 @@ class ReferenceCatalog:
     cafe_id: int
 
 
-def seed_reference_catalog(session: Session) -> ReferenceCatalog:
+def seed_reference_catalog(session: Session, *, business_id: int = 1) -> ReferenceCatalog:
     """Crea «Torta de chocolate» (Mediana 45.000, Grande 60.000) y «Café» (3.500)."""
-    torta = catalog.create_product(session, ProductInput(name="Torta de chocolate", price=45000))
+    torta = catalog.create_product(
+        session,
+        ProductInput(name="Torta de chocolate", price=45000),
+        business_id=business_id,
+    )
     mediana = catalog.add_variant(
-        session, _id(torta.id), VariantInput(kind=VariantKind.TAMANO, value="Mediana")
+        session,
+        _id(torta.id),
+        VariantInput(kind=VariantKind.TAMANO, value="Mediana"),
+        business_id=business_id,
     )
     grande = catalog.add_variant(
         session,
         _id(torta.id),
         VariantInput(kind=VariantKind.TAMANO, value="Grande", price=60000),
+        business_id=business_id,
     )
-    cafe = catalog.create_product(session, ProductInput(name="Café", price=3500))
+    cafe = catalog.create_product(
+        session,
+        ProductInput(name="Café", price=3500),
+        business_id=business_id,
+    )
     return ReferenceCatalog(
         torta_id=_id(torta.id),
         mediana_id=_id(mediana.id),
         grande_id=_id(grande.id),
         cafe_id=_id(cafe.id),
     )
+
+
+@dataclass(frozen=True)
+class BusinessFixture:
+    """Lo que la fixture `two_businesses` dejó en un negocio (PED-112, ciclo 2).
+
+    `quote_ids` y `quote_numbers` van en el orden de creación: la n.º `quote_numbers[i]` tiene
+    el `id` `quote_ids[i]`. `quote_line_ids[i]` es la única línea de esa cotización.
+    """
+
+    business_id: int
+    torta_id: int
+    torta_variant_id: int
+    torta_price: int
+    own_product_id: int
+    own_product_name: str
+    quote_ids: tuple[int, ...]
+    quote_numbers: tuple[int, ...]
+    quote_line_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class TwoBusinesses:
+    """Los negocios A y B de las pruebas de aislamiento del ciclo 2."""
+
+    a: BusinessFixture
+    b: BusinessFixture
+
+    def seen_from(self, viewer: str) -> tuple[BusinessFixture, BusinessFixture]:
+        """(el negocio que actúa, el otro), para probar el aislamiento en los dos sentidos."""
+        return (self.a, self.b) if viewer == "a" else (self.b, self.a)
+
+
+# Las pruebas de aislamiento se ejecutan desde A y desde B: ninguno ve lo del otro.
+BOTH_WAYS = pytest.mark.parametrize("viewer", ["a", "b"], ids=["A_no_ve_B", "B_no_ve_A"])
 
 
 def _id(value: int | None) -> int:
