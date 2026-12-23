@@ -43,8 +43,9 @@ el cliente recibe la bienvenida y la lista de cotizaciones no cambia.
   trata como un mensaje normal.
 - **FR-002**: Un saludo NO DEBE consultar la IA, guardar nada ni avisar al dueño.
 - **FR-003**: Un mensaje que no se guarda NO DEBE consumir número de cotización.
-- **FR-004**: Ante la duda se guarda: solo se descarta un mensaje si la IA respondió bien y no
-  encontró productos ni datos de entrega.
+- **FR-004**: Un mensaje se descarta solo en dos casos: es solo un saludo (FR-001), y entonces no se
+  consulta la IA; o no lo es, y la IA respondió bien y no encontró productos ni datos de entrega. En
+  cualquier otro caso, incluida una falla de la IA, se guarda.
 - **FR-005**: La regla vive en el servicio y no en el código de Telegram, para que WhatsApp la
   herede (ADR 0006).
 - **FR-006**: En la web nada cambia: si el dueño pega un mensaje a mano, siempre se guarda.

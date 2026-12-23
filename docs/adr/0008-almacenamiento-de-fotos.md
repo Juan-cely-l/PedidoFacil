@@ -17,11 +17,9 @@ niveles gratuitos (principio IV). Cada foto se guarda ya reducida, con un máxim
 
 | Opción | Nivel gratuito | A favor | En contra |
 |---|---|---|---|
-| **PostgreSQL (Neon), la base actual** | 1 GB por proyecto y 5 GB de transferencia al mes ([Neon](https://neon.com/docs/introduction/plans)) | Ninguna cuenta ni credencial nueva; producto y foto se guardan en la misma transacción; el aislamiento entre negocios cubre también las fotos; entra en los mismos respaldos | Comparte espacio y transferencia con los datos; cada foto pasa por la aplicación |
-| **Cloudflare R2** | 10 GB, sin cobro por descarga ([Cloudflare](https://developers.cloudflare.com/r2/pricing/)) | Mucho más espacio; pensado para archivos | Cuenta y credenciales nuevas; hay que [agregar una suscripción](https://developers.cloudflare.com/r2/get-started/) que cobra el uso que exceda lo gratuito; el aislamiento y los archivos huérfanos quedan a cargo del código |
-| **Cloudinary** | 25 créditos al mes, sin tarjeta; un crédito es 1 GB guardado o 1 GB de descarga ([Cloudinary](https://cloudinary.com/pricing)) | Reduce las imágenes por sí solo | Cuenta y credenciales nuevas; las fotos quedan atadas a un proveedor; mismo problema de aislamiento |
-
-Fuentes consultadas el 2026-12-23.
+| **PostgreSQL (Neon), la base actual** | 1 GB por proyecto y 5 GB de transferencia al mes ([Neon](https://neon.com/docs/introduction/plans), consultado el 2026-12-23) | Ninguna cuenta ni credencial nueva; producto y foto se guardan en la misma transacción; el aislamiento entre negocios cubre también las fotos; entra en los mismos respaldos | Comparte espacio y transferencia con los datos; cada foto pasa por la aplicación |
+| **Cloudflare R2** | 10 GB, sin cobro por descarga ([Cloudflare](https://developers.cloudflare.com/r2/pricing/), consultado el 2026-12-23) | Mucho más espacio; pensado para archivos | Cuenta y credenciales nuevas; hay que [agregar una suscripción](https://developers.cloudflare.com/r2/get-started/) (consultado el 2026-12-23) que cobra el uso que exceda lo gratuito; el aislamiento y los archivos huérfanos quedan a cargo del código |
+| **Cloudinary** | 25 créditos al mes, sin tarjeta; un crédito es 1 GB guardado o 1 GB de descarga ([Cloudinary](https://cloudinary.com/pricing), consultado el 2026-12-23) | Reduce las imágenes por sí solo | Cuenta y credenciales nuevas; las fotos quedan atadas a un proveedor; mismo problema de aislamiento |
 
 ## Decisión
 

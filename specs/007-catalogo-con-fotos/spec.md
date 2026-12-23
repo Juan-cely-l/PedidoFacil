@@ -49,14 +49,16 @@ resumen y que el dueño recibe el aviso.
 2. **Dado** el catálogo abierto, **cuando** el cliente toca «Agregar» en un producto sin
    presentaciones, **entonces** queda con cantidad 1 y aparecen los botones para subirla, bajarla
    o quitarlo.
-3. **Dado** un producto con presentaciones, **cuando** el cliente lo ve, **entonces** elige la
-   cantidad de cada presentación, con su propio precio; no puede agregar el producto sin elegir
-   presentación.
+3. **Dado** un producto con presentaciones, **cuando** el cliente lo ve, **entonces** todas están a
+   la vista, cada una con su precio y su propio botón «Agregar»: ese toque elige la presentación y
+   la agrega a la vez. El producto en sí no tiene botón.
 4. **Dado** productos elegidos, **cuando** cambia una cantidad, **entonces** ve siempre a la vista
    cuántos productos lleva y el total.
-5. **Dado** productos elegidos, **cuando** toca «Pedir cotización», **entonces** puede indicar
-   entrega (domicilio o recoger, fecha y dirección), todo opcional, y confirmar.
-6. **Dado** que confirma, **cuando** la cotización se guarda, **entonces** todas sus líneas quedan
+5. **Dado** productos elegidos, **cuando** toca «Ver pedido», **entonces** ve el resumen, donde
+   puede indicar la entrega (domicilio o recoger, fecha y dirección), todo opcional, y el botón
+   «Pedir cotización».
+6. **Dado** el resumen, **cuando** toca «Pedir cotización», **entonces** la cotización se guarda sin
+   otra confirmación, y todas sus líneas quedan
    listas, con los precios vigentes del catálogo, sin líneas por revisar y sin usar la IA.
 7. **Dado** la cotización guardada, **entonces** la página muestra el resumen, el cliente recibe
    ese mismo resumen en su chat y el dueño recibe el aviso de siempre.
@@ -64,7 +66,7 @@ resumen y que el dueño recibe el aviso.
    **entonces** ve que viene del catálogo y no aparece el aviso de que la IA falló.
 9. **Dado** productos elegidos, **cuando** el cliente vuelve del resumen al catálogo o recarga la
    página, **entonces** conserva su selección.
-10. **Dado** que no se eligió nada, **entonces** «Pedir cotización» no está disponible.
+10. **Dado** que no se eligió nada, **entonces** «Ver pedido» no está disponible.
 
 ---
 
@@ -145,14 +147,15 @@ cambiar la página ni la lógica de la cotización.
   guarda nada todavía; la página muestra el total nuevo y pide confirmar otra vez.
 - **Un producto dejó de estar disponible**: se le dice cuál, se quita de la selección y el resto se
   conserva.
-- **Doble toque en «Confirmar» o recarga de la página**: queda una sola cotización.
+- **Doble toque en «Pedir cotización» o recarga de la página**: queda una sola cotización.
 - **Enlace vencido o inventado**: la página explica que debe volver al chat y escribir para recibir
   uno nuevo. No revela si el enlace existió.
 - **El cliente reenvía su enlace**: quien lo abra ve solo el catálogo, nunca datos del cliente ni
   sus cotizaciones. Si pide, el resumen llega al chat del cliente original.
 - **Falla el envío al chat**: la cotización queda guardada, el cliente ve el resumen en la página y
   el dueño recibe su aviso igual.
-- **Catálogo vacío**: el bot dice que todavía no hay productos y no envía el botón.
+- **Catálogo vacío**: el bot dice que todavía no hay productos y no envía el botón (excepción de
+  FR-001).
 - **Aplicación dormida**: en el plan gratuito, Render apaga el servicio tras 15 minutos sin tráfico
   y tarda cerca de un minuto en volver ([Render](https://render.com/docs/free), consultado el
   2026-12-23). Quien abra el enlace mucho después verá esa espera. Se acepta por ahora.
@@ -165,7 +168,8 @@ cambiar la página ni la lógica de la cotización.
 
 - **FR-001**: La bienvenida, la guía y la respuesta a un pedido que no se reconoció DEBEN traer el
   botón «Ver catálogo». Ningún texto al cliente DEBE exigirle conocer un comando. `/catalogo` sigue
-  respondiendo, ahora con el botón, para quien ya lo usa.
+  respondiendo, ahora con el botón, para quien ya lo usa. Única excepción: si el catálogo está
+  vacío, ningún mensaje lleva el botón.
 - **FR-002**: El cliente DEBE poder pedir sin iniciar sesión, registrarse ni escribir sus datos de
   contacto.
 - **FR-003**: Cada enlace DEBE identificar el negocio, el canal y el chat del que salió, sin
@@ -180,8 +184,9 @@ cambiar la página ni la lógica de la cotización.
 **Facilidad del pedido** (criterio principal)
 
 - **FR-022**: Pedir dos productos distintos DEBE tomar como máximo 5 toques desde el chat, sin
-  escribir nada: «Ver catálogo», dos veces «Agregar», «Ver pedido» y «Pedir cotización». Una
-  prueba automática cuenta los toques.
+  escribir nada: «Ver catálogo», dos veces «Agregar», «Ver pedido» y «Pedir cotización». Vale
+  igual para productos con presentaciones (historia 1, escenario 3). No cuenta el toque adicional
+  de aceptar un total que cambió. Una prueba automática cuenta los toques.
 - **FR-023**: El recorrido DEBE tener solo dos pantallas: catálogo y resumen. Cada una tiene un
   único botón principal, siempre visible abajo, que dice con palabras lo que hace.
 - **FR-024**: Ningún dato del cliente es obligatorio para pedir. La dirección y el día solo se
@@ -203,7 +208,7 @@ cambiar la página ni la lógica de la cotización.
   vigente. El total que vio el cliente solo sirve para detectar un cambio, nunca para cobrar.
 - **FR-010**: Pedir desde el catálogo NO DEBE consultar la IA (principio V), y por eso DEBE
   funcionar cuando la IA está caída.
-- **FR-011**: Una misma confirmación DEBE producir como máximo una cotización.
+- **FR-011**: Un mismo «Pedir cotización» DEBE producir como máximo una cotización.
 - **FR-012**: Un enlace DEBE admitir como máximo 5 cotizaciones, para que un enlace filtrado no
   llene la lista del dueño.
 - **FR-013**: La cotización DEBE registrar si llegó por mensaje o por catálogo, y el dueño DEBE
@@ -247,12 +252,12 @@ cambiar la página ni la lógica de la cotización.
 
 | Opción | Telegram | WhatsApp | Por qué sí o por qué no |
 |---|---|---|---|
-| **Una página propia, abierta con un botón** (elegida) | Se abre dentro de Telegram como [Mini App](https://core.telegram.org/bots/webapps) | Se abre con un [botón de enlace](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-cta-url-messages/) | Un solo catálogo, una sola fuente de precios |
+| **Una página propia, abierta con un botón** (elegida) | Se abre dentro de Telegram como [Mini App](https://core.telegram.org/bots/webapps) (consultado el 2026-12-23) | Se abre con un [botón de enlace](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-cta-url-messages/) (consultado el 2026-12-23) | Un solo catálogo, una sola fuente de precios |
 | Mini App que dependa de funciones de Telegram | Sí | No | Habría que hacer otra para WhatsApp |
-| Catálogo nativo de WhatsApp | No | Sí, con carrito | Exige [subir el inventario a Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/catalog-messages): dos catálogos y dos precios que mantener. El ADR 0006 ya lo dejó fuera |
+| Catálogo nativo de WhatsApp | No | Sí, con carrito | Exige [subir el inventario a Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/catalog-messages) (consultado el 2026-12-23): dos catálogos y dos precios que mantener. El ADR 0006 ya lo dejó fuera |
 | Fotos y botones dentro del chat | Sí | Con otros mensajes | Un mensaje por producto llena el chat, y cada canal necesita su propia versión |
 
-Fuentes consultadas el 2026-12-23. El texto del botón de enlace de WhatsApp admite 20 caracteres,
+El texto del botón de enlace de WhatsApp admite 20 caracteres,
 según la misma página de Meta; «Ver catálogo» cabe.
 
 Para que la página sea la misma, el chat se reconoce por el enlace (FR-003) y no por los datos que
