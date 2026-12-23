@@ -126,14 +126,14 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
 
 - [ ] T015 [US1] Rojo: en `tests/integration/test_telegram_webhook.py`:
   - (a) escenario 1: «hola», «Buenas tardes!!» y «hola 👋» reciben la bienvenida (`start_text()`), no guardan nada, no avisan al dueño y `model.calls == 0`, tanto con la IA activa como con `failing_model(503)`;
-  - (b) catálogo vacío: «hola» recibe «Todavía no hay productos disponibles.», sin guardar ni avisar;
+  - (b) **(regresión)** catálogo vacío: «hola» recibe «Todavía no hay productos disponibles.», sin guardar ni avisar;
   - (c) escenario 2: «¿hasta qué hora atienden?» recibe la guía, no se guarda y no avisa;
   - (d) **(regresión)** escenario 3: «hola, quiero 2 panes» se guarda, recibe la cotización y avisa;
-  - (e) escenario 5: «para el sábado a las 3», con la IA devolviendo solo la fecha y la hora, recibe la guía, se guarda sin líneas y el dueño recibe el aviso con «sin productos, solo datos de entrega»;
+  - (e) **(regresión)** escenario 5: «para el sábado a las 3», con la IA devolviendo solo la fecha y la hora, recibe la guía, se guarda sin líneas y el dueño recibe el aviso con «sin productos, solo datos de entrega»;
   - (f) **(regresión)** escenario 6: «hola, quiero pan» con la IA caída recibe «Recibimos tu mensaje; el dueño lo revisará.», se guarda y avisa;
-  - (g) logs: después de un saludo y de un mensaje sin pedido, ningún registro contiene el texto ni el @usuario.
+  - (g) **(regresión)** logs: después de un saludo y de un mensaje sin pedido, ningún registro contiene el texto ni el @usuario.
 
-  Fallo esperado: (a) y (b) responden la guía o el texto de revisión y guardan, porque el adaptador todavía llama a `quote_message`; (c) guarda; (e) no avisa. (d) y (f) pasan hoy. Escenario 4: lo cubre la prueba existente `test_lo_no_reconocido_se_explica_al_cliente_y_se_avisa_al_duenio`.
+  Fallo esperado: (a) responde la cotización o el texto de revisión y guarda, porque el adaptador todavía llama a `quote_message`; (c) guarda. Pasan hoy, y se verifican por mutación: (b), porque el catálogo ya se revisa antes de la IA; (d) y (f); (e), porque el aviso llegó en el ciclo 3 y el adaptador actual ya guarda; (g), porque hoy ningún log lleva el texto. Escenario 4: lo cubre la prueba existente `test_lo_no_reconocido_se_explica_al_cliente_y_se_avisa_al_duenio`.
 
   En `tests/integration/test_quote_pages.py`: (h) **(regresión)** «hola» enviado en el formulario de nueva cotización redirige a un borrador nuevo (FR-006).
 - [ ] T016 [US1] ⛔ ALTO: mostrar el fallo y esperar la aprobación. Con ella, commit `test(PED-117): …`.
@@ -144,7 +144,7 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - termina en `assert_never`.
 
   Commit `feat(PED-117): …`.
-- [ ] T018 [US1] Mutación de T015 (d), (f) y (h): por ejemplo, tratar como saludo todo mensaje que empiece con «hola» en `app/services/greetings.py`, para (d); devolver `NoOrder` con la IA caída en `app/services/quotes.py`, para (f); y llamar a `quote_channel_message` desde `app/routers/quotes.py`, para (h). Evidencia y commit.
+- [ ] T018 [US1] Mutación de T015 (b), (d), (e), (f), (g) y (h): el saludo antes del catálogo en `app/services/quotes.py`, para (b); `match` en lugar de `fullmatch` en `app/services/greetings.py`, para (d); sin `_found_delivery` en `app/services/quotes.py`, para (e); devolver `NoOrder` con la IA caída en `app/services/quotes.py`, para (f); registrar el texto del mensaje en el adaptador `app/routers/telegram.py`, para (g); y llamar a `quote_channel_message` desde `app/routers/quotes.py`, para (h). Evidencia y commit.
 
 **Punto de control**: todos los escenarios de la especificación tienen prueba en verde.
 

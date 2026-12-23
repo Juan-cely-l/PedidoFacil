@@ -22,6 +22,7 @@ from app.models.quote import Quote
 from app.routers.telegram import SECRET_HEADER, WEBHOOK_PATH, get_telegram_bot
 from app.services import catalog
 from app.services.telegram import TelegramBot
+from app.services.telegram_replies import EMPTY_CATALOG_TEXT, NO_ORDER_TEXT, start_text
 from tests.doubles import (
     EMPTY_EXTRACTION,
     OTHER_BUSINESS_QUOTES,
@@ -579,3 +580,152 @@ def test_el_aviso_al_duenio_enlaza_el_numero_aunque_el_id_sea_otro(
     assert notice.splitlines()[-1] == "Revísala: http://testserver/cotizaciones/1"
     assert f"/cotizaciones/{stored.id}" not in notice
     assert f"n.º {stored.id}" not in notice
+
+
+# PED-117 (specs/008-mensajes-sin-pedido): un saludo o un mensaje sin pedido no se guarda.
+
+NO_DELIVERY_REASON = "sin productos, solo datos de entrega"
+
+
+def _quote_count(client: TestClient) -> int:
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with Session(app.state.engine) as session:
+        return len(session.exec(select(Quote)).all())
+
+
+@pytest.mark.parametrize("ai", ["activa", "caida"])
+@pytest.mark.parametrize("message", ["hola", "Buenas tardes!!", "hola 👋"])
+def test_escenario_1_un_saludo_recibe_la_bienvenida_sin_guardar_ni_avisar(
+    telegram: TestClient, bot_api: BotApi, message: str, ai: str
+) -> None:
+    ref = _seed(telegram)
+    model = _model(line_payload(ref.cafe_id, None, 1)) if ai == "activa" else failing_model(503)
+    _use(telegram, model)
+
+    _post(telegram, message)
+
+    assert _to(bot_api, CUSTOMER_CHAT) == [start_text()]
+    assert _to(bot_api, OWNER_CHAT) == []
+    assert _quote_count(telegram) == 0
+    assert model.calls == 0
+
+
+def test_con_el_catalogo_vacio_un_saludo_recibe_que_no_hay_productos(
+    telegram: TestClient, bot_api: BotApi, model: ScriptedModel
+) -> None:
+    """Regresión: pasa con el código actual, porque el catálogo se revisa antes de la IA."""
+    _post(telegram, "hola")
+
+    assert _to(bot_api, CUSTOMER_CHAT) == [EMPTY_CATALOG_TEXT]
+    assert _to(bot_api, OWNER_CHAT) == []
+    assert _quote_count(telegram) == 0
+    assert model.calls == 0
+
+
+def test_escenario_2_un_mensaje_sin_pedido_recibe_la_guia_sin_guardar_ni_avisar(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    _seed(telegram)
+    model = _model()
+    _use(telegram, model)
+
+    _post(telegram, "¿hasta qué hora atienden?")
+
+    assert _to(bot_api, CUSTOMER_CHAT) == [NO_ORDER_TEXT]
+    assert _to(bot_api, OWNER_CHAT) == []
+    assert _quote_count(telegram) == 0
+    assert model.calls == 1
+
+
+def test_escenario_3_un_saludo_con_pedido_se_cotiza_y_avisa(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    """Regresión: pasa con el código actual."""
+    app = telegram.app
+    assert isinstance(app, FastAPI)
+    _seed(telegram)
+    with Session(app.state.engine) as session:
+        pan = catalog.create_product(session, ProductInput(name="Pan", price=1500), business_id=1)
+        pan_id = pan.id
+    message = "hola, quiero 2 panes"
+    _use(telegram, _model(line_payload(pan_id, None, 2, "2 panes")))
+
+    _post(telegram, message)
+
+    (reply,) = _to(bot_api, CUSTOMER_CHAT)
+    assert "Pan" in reply
+    assert "$ 3.000" in reply
+    quote = _stored(telegram, message)
+    (notice,) = _to(bot_api, OWNER_CHAT)
+    assert f"http://testserver/cotizaciones/{quote.number}" in notice
+
+
+def test_escenario_5_solo_datos_de_entrega_recibe_la_guia_se_guarda_y_avisa(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    """Regresión: pasa con el código actual (el aviso llegó en el ciclo 3)."""
+    _seed(telegram)
+    message = "para el sábado a las 3"
+    _use(
+        telegram,
+        extraction_model(
+            {
+                **EMPTY_EXTRACTION,
+                "delivery_date": {"kind": "weekday", "weekday": 5},
+                "delivery_time": "a las 3",
+            }
+        ),
+    )
+
+    _post(telegram, message)
+
+    assert _to(bot_api, CUSTOMER_CHAT) == [NO_ORDER_TEXT]
+    quote = _stored(telegram, message)
+    assert quote.lines == []
+    (notice,) = _to(bot_api, OWNER_CHAT)
+    assert NO_DELIVERY_REASON in notice
+
+
+def test_escenario_6_con_la_ia_caida_un_mensaje_con_pedido_se_guarda_y_avisa(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    """Regresión: pasa con el código actual."""
+    _seed(telegram)
+    message = "hola, quiero pan"
+    _use(telegram, failing_model(503))
+
+    _post(telegram, message)
+
+    assert _to(bot_api, CUSTOMER_CHAT) == [REVIEW]
+    _stored(telegram, message)
+    (notice,) = _to(bot_api, OWNER_CHAT)
+    assert "la IA no pudo procesarla" in notice
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Hola, buenas tardes!", "¿hasta qué hora atienden el domingo?"],
+    ids=["saludo", "sin_pedido"],
+)
+def test_un_mensaje_descartado_no_deja_en_los_logs_el_texto_ni_el_usuario(
+    telegram: TestClient, bot_api: BotApi, app_log: pytest.LogCaptureFixture, message: str
+) -> None:
+    """Regresión: pasa con el código actual."""
+    app_log.set_level(logging.DEBUG)
+    _seed(telegram)
+    _use(telegram, _model())
+    update = _update(text=message)
+    update["message"] = {
+        **update["message"],  # type: ignore[dict-item]
+        "from": {"id": CUSTOMER_CHAT, "is_bot": False, "username": "usuario_centinela"},
+    }
+
+    response = telegram.post(
+        WEBHOOK_PATH, json=update, headers={SECRET_HEADER: SECRET}, follow_redirects=False
+    )
+
+    assert response.status_code == 200
+    assert len(_to(bot_api, CUSTOMER_CHAT)) == 1  # el flujo corrió de verdad
+    assert message not in app_log.text
+    assert "usuario_centinela" not in app_log.text
