@@ -1410,6 +1410,10 @@ def test_un_saludo_no_consulta_la_ia_no_se_guarda_ni_consume_numero(
 def test_con_el_catalogo_vacio_un_saludo_responde_que_no_hay_nada_cotizable(
     session: Session,
 ) -> None:
+    """El catálogo vacío va antes que el saludo (research R4). Sensibilidad verificada por
+    mutación el 2026-12-23: con `is_greeting` antes de `_prepare` en `quote_channel_message`,
+    falla con `Failed: DID NOT RAISE NothingToQuoteError`.
+    """
     model = _model()
 
     with pytest.raises(quotes.NothingToQuoteError):
@@ -1421,6 +1425,9 @@ def test_con_el_catalogo_vacio_un_saludo_responde_que_no_hay_nada_cotizable(
 def test_un_saludo_demasiado_largo_se_rechaza_por_largo_sin_llamar_a_la_ia(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: con `is_greeting` antes de `_prepare`
+    en `quote_channel_message`, falla con `Failed: DID NOT RAISE MessageTooLongError`.
+    """
     model = _model()
 
     with pytest.raises(quotes.MessageTooLongError):
@@ -1482,6 +1489,10 @@ def test_escenario_4_lo_que_no_esta_en_el_catalogo_se_guarda_por_revisar(
 def test_escenario_5_solo_datos_de_entrega_se_guarda_sin_lineas(
     session: Session, ref: ReferenceCatalog, delivery: dict[str, object]
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin `_found_delivery` en la decisión
+    (`and True`), fallan los seis casos con `AssertionError: assert False` (`where False =
+    isinstance(NoOrder(), QuoteSaved)`).
+    """
     quote = _saved(_channel(session, "para el sábado a las 3", quote_agent(_model(**delivery))))
 
     assert quote.id is not None
@@ -1537,7 +1548,13 @@ def test_un_mensaje_descartado_no_consume_numero(
     message: str,
     discard_model: Callable[[], ScriptedModel],
 ) -> None:
-    # FR-003: descartado → pedido → pedido.
+    """FR-003: descartado → pedido → pedido.
+
+    Sensibilidad verificada por mutación el 2026-12-23: con `next_quote_number` llamado en
+    `quote_channel_message` antes de decidir, fallan los dos casos con `assert 1 == 0` (el
+    contador cambió con el descartado); también fallan con lo mismo las 40 pruebas de saludos y
+    la del escenario 2.
+    """
     start = _counter(session)
 
     discarded = _channel(session, message, quote_agent(discard_model()))
@@ -1621,7 +1638,15 @@ def test_cualquier_dato_de_entrega_cuenta_aunque_quede_por_revisar(
 def test_en_la_web_un_saludo_o_un_mensaje_sin_pedido_se_guarda(
     session: Session, ref: ReferenceCatalog, message: str
 ) -> None:
-    """FR-006: la web siempre guarda y consulta la IA (regresión: pasa con el código actual)."""
+    """FR-006: la web siempre guarda y consulta la IA (regresión: pasa con el código actual).
+
+    Sensibilidad verificada por mutación el 2026-12-23, en el caso del saludo:
+
+    - con el descarte aplicado en `quote_message` (`if is_greeting(text): raise
+      EmptyMessageError`), falla con `app.services.quotes.EmptyMessageError`;
+    - con el núcleo saltándose la IA si es saludo (`_ask_ai` devuelve `DISABLED`) y
+      `quote_message` guardando igual, falla con `assert 0 == 1` (`model.calls`).
+    """
     model = _model()
 
     quote = _quote(session, message, model)
