@@ -155,7 +155,8 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
 - [x] T019 [P] Actualizar `specs/004-cotizacion-con-ia/contracts/quote-service.md` con `quote_channel_message`, `ChannelResult`, `is_greeting`, `has_delivery_data` y el nuevo motivo de `owner_notice`; agregar en `specs/005-bot-telegram/spec.md`, en el escenario 9 y en D7, una nota de que PED-117 cambió el comportamiento: el mensaje sin pedido ya no deja borrador.
 - [x] T020 Refactor si hace falta. Correr `uv run pytest` (con cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`; guardar la salida larga en el scratchpad.
 - [x] T021 Revisar el diff completo contra cada FR y SC y entregar una tabla: requisito, prueba que lo cubre y archivo, marcando lo que no quede cubierto. Marcar las casillas de este archivo y hacer el commit `docs(PED-117): …`.
-- [ ] T022 ⛔ ALTO: sin push ni PR hasta que el autor lo pida.
+- [x] T023 Prueba de arquitectura en `tests/unit/test_arquitectura_canales.py`, pedida por el autor tras T021 para cerrar lo parcial de FR-005 y FR-008: lee cada adaptador de `CHANNEL_ADAPTERS` (hoy `app/routers/telegram.py`; WhatsApp se agrega con una línea) con `ast` y afirma que no importa ni usa `is_greeting`, `has_delivery_data` ni `quote_message`, ni importa `app.services.greetings`. Pasa sin código nuevo (regresión): verificada por mutación con una llamada a `is_greeting` y con `quotes.quote_message` en el adaptador; evidencia en su docstring (5f970c2).
+- [x] T022 ⛔ ALTO: sin push ni PR hasta que el autor lo pida. El autor pidió el push el 2026-12-23; el PR lo abre él.
 
 ---
 
