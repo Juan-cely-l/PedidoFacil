@@ -60,6 +60,10 @@ No se escribe ni se deja preparado:
    - **el dueño recibe un aviso** con el número de la cotización y su enlace.
 9. Un mensaje que no es un pedido (cero líneas, como R09): el bot responde cómo pedir y menciona
    `/catalogo`. Sin aviso al dueño.
+   **Cambió con PED-117 (2026-12-23, [008](../008-mensajes-sin-pedido/spec.md)):** el cliente
+   sigue recibiendo la guía sin aviso al dueño, pero el mensaje ya no deja un borrador ni gasta
+   número. Un saludo solo («hola») recibe la bienvenida sin consultar la IA, y un mensaje con solo
+   datos de entrega se guarda sin líneas y sí avisa al dueño.
 10. Si la IA falla, tarda más del tiempo de espera o está desactivada (`ai_outcome` distinto de
     `ok`): «Recibimos tu mensaje; el dueño lo revisará.» (texto cambiado el 25/11). **El dueño recibe un aviso**
     con el número de la cotización y su enlace.
@@ -93,7 +97,7 @@ No se escribe ni se deja preparado:
 | D4 | Responder 200 y procesar con `BackgroundTasks`. | Con la IA, la respuesta puede tardar hasta 10 s. Un error o una demora harían que Telegram reintentara la misma actualización y gastara cuota de Gemini otra vez. |
 | D5 | El catálogo muestra los precios. | Son los precios públicos del negocio, y salen de `list_quotable_items`. |
 | D6 | Texto plano, sin `parse_mode`. | Evita escapar Markdown o HTML del texto del cliente y no hay riesgo de formato inyectado. |
-| D7 | El dueño recibe aviso de toda cotización con líneas o con falla de la IA (PED-101, 26/11); no de un mensaje sin pedido (escenario 9). El aviso lleva el número de la cotización, el enlace `PUBLIC_BASE_URL/cotizaciones/{id}`, el motivo y el `@usuario` de Telegram del cliente, o la frase «El cliente no tiene usuario de Telegram» si no lo tiene (decisión del 25/11). | El dueño corrige en la web, que ya existe (HU-08), y puede escribirle al cliente desde su propia cuenta. El `@usuario` va solo en ese mensaje privado: nunca en los logs (principio VI). |
+| D7 | El dueño recibe aviso de toda cotización con líneas o con falla de la IA (PED-101, 26/11); no de un mensaje sin pedido (escenario 9). Desde PED-117, un mensaje sin productos pero con datos de entrega también avisa, con el motivo «sin productos, solo datos de entrega» (008, FR-007). El aviso lleva el número de la cotización, el enlace `PUBLIC_BASE_URL/cotizaciones/{id}`, el motivo y el `@usuario` de Telegram del cliente, o la frase «El cliente no tiene usuario de Telegram» si no lo tiene (decisión del 25/11). | El dueño corrige en la web, que ya existe (HU-08), y puede escribirle al cliente desde su propia cuenta. El `@usuario` va solo en ese mensaje privado: nunca en los logs (principio VI). |
 
 ## Riesgos
 

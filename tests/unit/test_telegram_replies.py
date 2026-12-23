@@ -351,3 +351,31 @@ def test_el_aviso_al_duenio_usa_el_numero_y_no_el_id() -> None:
     assert notice.splitlines()[-1] == f"Revísala: {BASE_URL}/cotizaciones/1"
     assert "n.º 3" not in notice
     assert "/cotizaciones/3" not in notice
+
+
+# PED-117, escenario 5 (FR-007): sin productos, pero con datos de entrega, sí se avisa.
+
+
+@pytest.mark.parametrize(
+    "delivery",
+    [
+        pytest.param({"delivery_date": datetime.date(2026, 11, 28)}, id="fecha"),
+        pytest.param({"delivery_time": datetime.time(15, 0)}, id="hora"),
+        pytest.param({"delivery_mode": "recoger"}, id="modalidad"),
+        pytest.param({"delivery_address": "Calle 10 # 5-20"}, id="direccion"),
+        pytest.param({"delivery_date_needs_review": True}, id="fecha_por_revisar"),
+        pytest.param({"delivery_time_needs_review": True}, id="hora_por_revisar"),
+    ],
+)
+def test_solo_datos_de_entrega_avisa_al_duenio_con_el_motivo(delivery: dict[str, Any]) -> None:
+    quote = _quote()
+    for field, value in delivery.items():
+        setattr(quote, field, value)
+
+    notice = owner_notice(quote, BASE_URL, customer_username="ana_reposteria")
+
+    assert notice is not None
+    assert notice.splitlines()[0] == (
+        f"Cotización n.º {QUOTE_ID} por Telegram: sin productos, solo datos de entrega."
+    )
+    assert LINK in notice

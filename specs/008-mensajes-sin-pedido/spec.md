@@ -33,7 +33,7 @@ el cliente recibe la bienvenida y la lista de cotizaciones no cambia.
 | 3 | Con pedido: «hola, quiero 2 panes» | Responde bien | Sí | Su cotización | Sí |
 | 4 | Pide algo que no está en el catálogo | Responde bien | Sí, por revisar | Lo que no se encontró y el catálogo | Sí |
 | 5 | Solo datos de entrega: «para el sábado a las 3» | Responde bien | Sí | La guía para pedir | Sí |
-| 6 | Cualquiera que no sea solo un saludo | Falla o tarda | Sí | «Recibimos tu mensaje; el dueño lo revisará.» | Sí |
+| 6 | Cualquiera que no sea solo un saludo, con al menos un producto en el catálogo | Falla o tarda | Sí | «Recibimos tu mensaje; el dueño lo revisará.» | Sí |
 
 Con el catálogo vacío, todo mensaje, también un saludo, recibe «Todavía no hay productos
 disponibles.» sin guardar nada ni avisar, como hoy.
@@ -46,9 +46,10 @@ disponibles.» sin guardar nada ni avisar, como hoy.
   trata como un mensaje normal, igual que un mensaje que queda vacío, como «👋» solo.
 - **FR-002**: Un saludo NO DEBE consultar la IA, guardar nada ni avisar al dueño.
 - **FR-003**: Un mensaje que no se guarda NO DEBE consumir número de cotización.
-- **FR-004**: Un mensaje se descarta solo en dos casos: es solo un saludo (FR-001), y entonces no se
-  consulta la IA; o no lo es, y la IA respondió bien y no encontró productos ni datos de entrega. En
-  cualquier otro caso, incluida una falla de la IA, se guarda.
+- **FR-004**: Con al menos un producto en el catálogo, un mensaje se descarta solo en dos casos: es
+  solo un saludo (FR-001), y entonces no se consulta la IA; o no lo es, y la IA respondió bien y no
+  encontró productos ni datos de entrega. En cualquier otro caso, incluida una falla de la IA, se
+  guarda.
 - **FR-005**: La regla vive en el servicio y no en el código de Telegram, para que WhatsApp la
   herede (ADR 0006). Quien llama al servicio DEBE indicar si el mensaje llegó por un canal o lo pegó
   el dueño en la web, y la regla se aplica solo a los de un canal.

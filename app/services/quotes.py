@@ -9,6 +9,8 @@ import asyncio
 import datetime
 import logging
 import time
+from dataclasses import dataclass
+from typing import NamedTuple
 
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent
@@ -31,6 +33,7 @@ from app.models.quote import (
 )
 from app.repositories import quotes as repository
 from app.services.catalog import list_quotable_items
+from app.services.greetings import is_greeting
 from app.services.quote_ai import (
     ExtractedLine,
     QuoteExtraction,
@@ -86,6 +89,30 @@ class ItemNotQuotableError(Exception):
 
 class QuoteLineNotFoundError(Exception):
     """La línea no existe o es de otra cotización."""
+
+
+# Resultado del servicio del canal (PED-117, FR-008; research R1). Solo `QuoteSaved` lleva
+# cotización: un saludo o un mensaje sin pedido no son errores ni guardan nada.
+
+
+@dataclass(frozen=True)
+class QuoteSaved:
+    """El mensaje se guardó como cotización (escenarios 3 a 6)."""
+
+    quote: Quote
+
+
+@dataclass(frozen=True)
+class GreetingOnly:
+    """Solo un saludo: no se consultó la IA, no se guardó nada ni se pidió número (escenario 1)."""
+
+
+@dataclass(frozen=True)
+class NoOrder:
+    """La IA respondió bien sin productos ni datos de entrega: no se guardó nada (escenario 2)."""
+
+
+ChannelResult = QuoteSaved | GreetingOnly | NoOrder
 
 
 def build_lines(extraction: QuoteExtraction, items: list[QuotableItem]) -> list[LineDraft]:
@@ -173,7 +200,53 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     catálogo sin nada cotizable no gastan ninguna petición del proveedor (HU-20).
 
     Si la IA está desactivada, tarda o falla, guarda igual el borrador, sin líneas (research R4).
+    Es la entrada de la web: guarda siempre, aunque el mensaje sea un saludo (PED-117, FR-006).
     """
+    text, items = _prepare(session, message, business_id=business_id)
+    answer = await _ask_ai(extractor, items, text, timeout_seconds)
+    return _save_quote(session, text, items, answer, business_id=business_id, today=today, now=now)
+
+
+async def quote_channel_message(  # noqa: PLR0913  (misma firma que quote_message)
+    session: Session,
+    message: str,
+    *,
+    business_id: int,
+    extractor: Agent[None, QuoteExtraction] | None,
+    timeout_seconds: float,
+    today: datetime.date,
+    now: datetime.datetime,
+) -> ChannelResult:
+    """Cotiza un mensaje que llegó por un canal y descarta los que no son pedidos (PED-117).
+
+    Telegram hoy y WhatsApp después: la regla vive aquí y no en el adaptador (FR-005). El orden
+    es el de research R4: vacío o largo, catálogo, saludo, IA, decisión y, solo si se guarda,
+    el número (FR-003). Un saludo no consulta la IA (FR-002); con la IA caída se guarda (FR-004).
+    """
+    text, items = _prepare(session, message, business_id=business_id)
+    if is_greeting(text):
+        _log_discard("saludo")
+        return GreetingOnly()
+    answer = await _ask_ai(extractor, items, text, timeout_seconds)
+    extraction = answer.extraction
+    if answer.outcome is AiOutcome.OK and not extraction.lines and not _found_delivery(extraction):
+        _log_discard("sin_pedido")
+        return NoOrder()
+    return QuoteSaved(
+        _save_quote(session, text, items, answer, business_id=business_id, today=today, now=now)
+    )
+
+
+class _AiAnswer(NamedTuple):
+    """Lo que dejó la consulta a la IA: el resultado, la extracción y la duración."""
+
+    outcome: AiOutcome
+    extraction: QuoteExtraction
+    duration_ms: int | None
+
+
+def _prepare(session: Session, message: str, *, business_id: int) -> tuple[str, list[QuotableItem]]:
+    """Valida el mensaje y lee el catálogo, antes de llamar a la IA (HU-20)."""
     text = message.strip()
     if not text:
         raise EmptyMessageError
@@ -183,11 +256,50 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     items = list_quotable_items(session, business_id=business_id)
     if not items:
         raise NothingToQuoteError
-    outcome, duration_ms = AiOutcome.DISABLED, None
-    extraction = QuoteExtraction()  # sin IA o con falla: sin líneas ni datos de entrega
-    if extractor is not None:
-        prompt = render_catalog_prompt(items, text)
-        outcome, extraction, duration_ms = await _consult_ai(extractor, prompt, timeout_seconds)
+    return text, items
+
+
+async def _ask_ai(
+    extractor: Agent[None, QuoteExtraction] | None,
+    items: list[QuotableItem],
+    text: str,
+    timeout_seconds: float,
+) -> _AiAnswer:
+    """Consulta la IA; sin extractor, la IA está desactivada (research R12)."""
+    if extractor is None:
+        return _AiAnswer(AiOutcome.DISABLED, QuoteExtraction(), None)
+    prompt = render_catalog_prompt(items, text)
+    return _AiAnswer(*await _consult_ai(extractor, prompt, timeout_seconds))
+
+
+def _found_delivery(extraction: QuoteExtraction) -> bool:
+    """`True` si la IA encontró fecha, hora, modalidad o dirección, aunque no se pueda
+    interpretar (FR-007, research R5)."""
+    return (
+        extraction.delivery_date is not None
+        or bool((extraction.delivery_time or "").strip())
+        or extraction.delivery_mode is not None
+        or bool((extraction.delivery_address or "").strip())
+    )
+
+
+def _log_discard(reason: str) -> None:
+    # Solo el motivo: nunca el mensaje, el chat ni el usuario (principio VI, research R6).
+    logger.info("Mensaje descartado: motivo=%s", reason)
+
+
+def _save_quote(  # noqa: PLR0913  (el negocio y el reloj van por nombre)
+    session: Session,
+    text: str,
+    items: list[QuotableItem],
+    answer: _AiAnswer,
+    *,
+    business_id: int,
+    today: datetime.date,
+    now: datetime.datetime,
+) -> Quote:
+    """Arma y guarda la cotización. Es el único lugar que pide el número (FR-003)."""
+    outcome, extraction, duration_ms = answer
     delivery_date, date_needs_review = resolve_delivery_date(extraction.delivery_date, today)
     delivery_time, time_needs_review = resolve_delivery_time(extraction.delivery_time)
     delivery_address = (extraction.delivery_address or "").strip() or None
@@ -296,6 +408,23 @@ def quote_total(quote: Quote) -> int:
     Las líneas «Por revisar» no tienen precio y no suman (FR-010).
     """
     return sum(subtotal for line in quote.lines if (subtotal := line_subtotal(line)) is not None)
+
+
+def has_delivery_data(quote: Quote) -> bool:
+    """`True` si la cotización guardada tiene algún dato de entrega, aunque sea por revisar
+    (FR-007).
+
+    Cuentan las marcas de fecha y hora: un valor que no se pudo interpretar se guarda como `None`
+    con su marca (research R5).
+    """
+    return (
+        quote.delivery_date is not None
+        or quote.delivery_time is not None
+        or quote.delivery_mode is not None
+        or quote.delivery_address is not None
+        or quote.delivery_date_needs_review
+        or quote.delivery_time_needs_review
+    )
 
 
 def pending_count(quote: Quote) -> int:

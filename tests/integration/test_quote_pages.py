@@ -13,7 +13,7 @@ import pytest
 import time_machine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.dependencies import get_quote_extractor
 from app.models.catalog import Product
@@ -983,3 +983,29 @@ def test_cada_formulario_redirige_al_numero_y_no_al_id(
 
     assert response.status_code == 303
     assert response.headers["location"] == base
+
+
+# PED-117, FR-006: la web no aplica la regla de los canales.
+
+
+def test_hola_pegado_en_la_web_se_guarda_como_borrador(
+    client: TestClient, auth_app: FastAPI, ref: ReferenceCatalog, use_model: None
+) -> None:
+    """La web siempre guarda, aunque sea un saludo (regresión: pasa con el código actual).
+
+    Sensibilidad verificada por mutación el 2026-12-23: con el descarte aplicado en `quote_message`
+    (`if is_greeting(text): raise EmptyMessageError`), falla con `assert 422 == 303`. Cambiar la
+    ruta para que llame a `quote_channel_message` también la rompe, pero junto con otras 12
+    pruebas de la web (`AttributeError: 'QuoteSaved' object has no attribute 'number'`).
+    """
+    model = _install(auth_app, extraction_model(EMPTY_EXTRACTION))
+
+    quote_number = _post_quote(client, "hola")
+
+    assert model.calls == 1
+    with Session(auth_app.state.engine) as session:
+        quote = session.exec(
+            select(Quote).where(Quote.business_id == MAIN_BUSINESS_ID, Quote.number == quote_number)
+        ).one()
+        assert quote.customer_message == "hola"
+        assert quote.lines == []

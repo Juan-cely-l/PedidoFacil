@@ -22,6 +22,41 @@ async quote_message(
   `ai_outcome` (research R4).
 - **Precios**: todos salen de `list_quotable_items(session)`, leído **una vez** por llamada; el
   mismo listado se usa para armar las instrucciones y para validar la salida (R5 y R6).
+- **Es la entrada de la web** (PED-117): guarda siempre, aunque el mensaje sea un saludo o no
+  traiga pedido. Los canales usan `quote_channel_message`.
+
+Desde PED-112 todas las operaciones reciben además `business_id` por nombre.
+
+## Mensajes de un canal (PED-117, specs/008-mensajes-sin-pedido)
+
+Telegram hoy y WhatsApp después llaman a esta función; la regla vive en el servicio y no en el
+adaptador (ADR 0006):
+
+```text
+async quote_channel_message(session, message, *, business_id, extractor, timeout_seconds,
+                            today, now) -> ChannelResult
+
+ChannelResult = QuoteSaved(quote: Quote) | GreetingOnly() | NoOrder()
+```
+
+Orden: mensaje vacío o largo (`EmptyMessageError`, `MessageTooLongError`) → catálogo sin nada
+cotizable (`NothingToQuoteError`, también con un saludo) → si `is_greeting(message)`,
+`GreetingOnly()` sin consultar la IA → consulta a la IA → si respondió bien sin líneas ni datos
+de entrega, `NoOrder()` → en cualquier otro caso, incluida una falla de la IA, `QuoteSaved`.
+El número se pide solo al guardar: `GreetingOnly` y `NoOrder` no lo consumen. Ninguno de los dos
+es un error. Cada descarte deja un log con el motivo y nada más
+(`Mensaje descartado: motivo=saludo` o `motivo=sin_pedido`).
+
+Funciones puras:
+
+```text
+is_greeting(text: str) -> bool            # app/services/greetings.py; lista del FR-001
+has_delivery_data(quote: Quote) -> bool   # fecha, hora, modalidad, dirección o marcas por revisar
+```
+
+`owner_notice` (`app/services/telegram_replies.py`) da el motivo «sin productos, solo datos de
+entrega» a una cotización sin líneas con `has_delivery_data`; sin líneas ni datos de entrega
+devuelve `None`.
 
 Conversión pura, sin base de datos; la usan `quote_message`, las pruebas del banco y el script de
 medición (research R5 y R14):
