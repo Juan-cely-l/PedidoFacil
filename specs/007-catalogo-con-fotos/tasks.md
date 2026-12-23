@@ -97,7 +97,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 - [ ] T010 [US1] Rojo: esqueleto `app/services/catalog_orders.py` (`parse_selection`, `price_selection` y los tipos `CatalogSelection` y `PricedSelection`). Pruebas en `tests/unit/test_catalog_orders.py`:
   - (a) `parse_selection` lee `7x2` y `7:3x1`, descarta entradas inválidas, cantidades fuera de 1–999 y repetidos, y se queda con 30 ítems como máximo;
   - (b) `price_selection` toma la etiqueta y el precio de `list_quotable_items`, y suma el total en pesos enteros;
-  - (c) un producto con presentaciones solo se cotiza por presentación;
+  - (c) un producto con presentaciones solo se cotiza por presentación, y una presentación sin precio propio usa el precio vigente de su producto (regla de `effective_price`);
   - (d) un ítem desactivado o de otro negocio va a «no disponibles» y no suma (FR-021).
 
   Fallo esperado: `NotImplementedError`.
@@ -190,6 +190,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (u) **(regresión)** el pedido por texto libre en la web sigue igual (FR-014);
   - (v) confirmación: `GET /pedir/{token}/listo/{order_key}` sin sesión responde 200 con el `order_key` de una cotización de ese enlace, y 404 con la página de enlace no válido con un `order_key` de otro enlace o inventado; después del vencimiento (time-machine), 404 también con el propio;
   - (w) HTMX: «Agregar» con `HX-Request` responde solo la tarjeta del producto y la barra (`hx-swap-oob`), y la forma de la página lleva `hx-get`, `hx-push-url="true"` y `hx-target`; sin `HX-Request`, la página entera vuelve con el ancla `#p-{id}` en la acción del formulario; la página carga HTMX con `integrity`;
+  - (y) FR-008 en la interfaz: con 30 ítems distintos elegidos, «Agregar» en un ítem nuevo no está disponible (deshabilitado y sin acción) y la página dice por qué («Ya elegiste 30 productos distintos, el máximo de una cotización.»), con `role="alert"`. `parse_selection` recorta a 30 solo como defensa: el cliente nunca pierde un producto sin aviso;
   - (x) un enlace de un canal sin sender registrado responde `503` con «Este canal todavía no está disponible…» en todas las rutas `/pedir/…`, sin guardar nada; la aplicación de producción (`create_app`) solo registra `"telegram"`.
 
   Fallo esperado: `NotImplementedError` o 303 al login (la ruta todavía no es pública).
