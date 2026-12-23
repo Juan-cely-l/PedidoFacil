@@ -204,6 +204,7 @@ def place_catalog_order(  # noqa: PLR0913  (todo por nombre, como quote_message)
     link: CatalogLink,
     selection: CatalogSelection,
     *,
+    business_id: int,
     seen_total: int,
     order_key: str,
     delivery: DeliveryInput,
@@ -214,6 +215,9 @@ def place_catalog_order(  # noqa: PLR0913  (todo por nombre, como quote_message)
     Orden (contracts/catalog-links.md): selección vacía, ítems no disponibles, precio cambiado,
     contador del enlace (atómico), número y guardado. Un `order_key` repetido devuelve la
     cotización que ya existía.
+
+    `business_id` va por nombre, como en todo servicio desde PED-112, y debe ser el del enlace:
+    otro valor es un error de programación (ValueError).
     """
     raise NotImplementedError
 

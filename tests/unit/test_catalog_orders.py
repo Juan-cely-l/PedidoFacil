@@ -3,12 +3,14 @@
 import datetime
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.models.business import Business
 from app.models.catalog import Product, ProductInput, ProductVariant
 from app.models.catalog_link import CatalogLink, Channel
 from app.models.quote import AiOutcome, DeliveryInput, LineStatus, Quote, QuoteOrigin
+from app.repositories import quotes as quote_repository
 from app.services import catalog, catalog_links
 from app.services.catalog_orders import (
     UNAVAILABLE_FALLBACK,
@@ -255,6 +257,7 @@ def _order(  # noqa: PLR0913  (valores por defecto para cada prueba)
         session,
         link,
         selection,
+        business_id=link.business_id,
         seen_total=seen_total,
         order_key=order_key,
         delivery=delivery,
@@ -457,3 +460,43 @@ def test_la_cotizacion_queda_en_el_negocio_del_enlace_con_su_numero(
     assert result.quote.business_id == other
     assert result.quote.number == 41
     assert [line.business_id for line in result.quote.lines] == [other]
+
+
+def test_un_negocio_distinto_del_del_enlace_es_un_error_de_programacion(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    other = add_business(session, "Negocio B")
+    link = _link(session)
+
+    with pytest.raises(ValueError, match="negocio"):
+        place_catalog_order(
+            session,
+            link,
+            _two_items(ref),
+            business_id=other,
+            seen_total=TWO_ITEMS_TOTAL,
+            order_key="llave-1",
+            delivery=NO_DELIVERY,
+            now=NOW,
+        )
+
+    assert _quotes(session) == []
+    assert _link_count(session, link) == 0
+
+
+def test_un_error_de_integridad_que_no_es_la_llave_repetida_no_se_disfraza(
+    session: Session, ref: ReferenceCatalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Solo una cotización existente con ese order_key justifica responder AlreadyPlaced.
+    link = _link(session)
+
+    def failing_save(*_args: object, **_kwargs: object) -> Quote:
+        raise IntegrityError("INSERT INTO quote", {}, Exception("otra restricción"))
+
+    monkeypatch.setattr(quote_repository, "save_quote", failing_save)
+
+    with pytest.raises(IntegrityError):
+        _order(session, link, _two_items(ref), seen_total=TWO_ITEMS_TOTAL)
+
+    assert _quotes(session) == []
+    assert _link_count(session, link) == 0
