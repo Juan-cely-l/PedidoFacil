@@ -1,0 +1,263 @@
+---
+description: "Tareas de PED-118 · HU-25 Catálogo con fotos (partes A, B y C)"
+---
+
+# Tareas: PED-118 · HU-25 Catálogo con fotos
+
+**Entrada**: [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md),
+[data-model.md](data-model.md), [contracts/](contracts/), [quickstart.md](quickstart.md).
+
+**Entrega**: tres partes, cada una con su propio PR. **Esta rama implementa solo la parte A**; las
+partes B y C quedan planeadas para que el diseño sea coherente.
+
+**Pruebas**: obligatorias (TDD estricto, principio I). Cada ciclo sigue estos pasos:
+
+1. **Rojo**: se escriben las pruebas del ciclo. Lo que todavía no existe se crea como esqueleto con
+   la firma tipada y `raise NotImplementedError`, o como modelo sin migración. Nunca debe fallar
+   por importación, sintaxis o configuración.
+2. Se corre `uv run pytest` y se muestra que **cada** prueba nueva falla por la razón que indica la
+   tarea.
+3. **⛔ ALTO**: el autor revisa las pruebas. Con su aprobación, commit `test(PED-118): …`.
+4. **Verde**: el código mínimo. Con `uv run pytest`, `uv run ruff check .` y `uv run mypy` en
+   verde, commit `feat(PED-118): …`.
+5. **Mutación**: después del commit verde, cada prueba marcada **(regresión)**, que no tuvo rojo
+   natural, se verifica rompiendo a propósito el código que debe detectar. Se restaura solo el
+   archivo mutado, que estaba limpio antes de mutar. La fecha, la mutación y el fallo exacto van
+   en su docstring, en un commit `test(PED-118): evidencia de mutación …`.
+6. **Refactor** si hace falta, con las mismas comprobaciones: commit `refactor(PED-118): …`.
+
+**Reglas**:
+
+- `git add` siempre con rutas explícitas, y antes de cada commit `git diff --cached --stat`.
+- Nunca entran `.kin/`, `.agents/`, `.codex/`, `AGENTS.md`, `.gitattributes`, `.env`, `.mcp.json`
+  ni `skills-lock.json`. Nunca `--no-verify`.
+- Ninguna prueba toca producción ni llama de verdad a Gemini, Telegram o WhatsApp.
+- Si una prueba existente contradice la especificación, se muestra con la explicación antes de
+  tocarla.
+
+## Formato: `[ID] [P?] [Historia] Descripción`
+
+- **[US1]** pedir tocando; **[US2]** fotos; **[US3]** secciones; **[US4]** otro canal.
+- **⛔ ALTO**: revisión obligatoria del autor.
+
+---
+
+## Preparación
+
+- [x] T001 Comprobar que `main` tiene PED-117 (b794dd1) y que la copia está limpia; crear `feature/PED-118-catalogo-con-fotos` y apuntar `.specify/feature.json` (no versionado) a `specs/007-catalogo-con-fotos`.
+- [x] T002 Línea base: pytest (1117 pasan, 1 omitida, 99,69 %), ruff check, ruff format --check y mypy, todo en verde.
+
+---
+
+# Parte A: historia 1 y canal de prueba (SC-005) 🎯 esta rama
+
+**Objetivo**: con productos sin foto ni sección, el cliente abre el enlace que le dio el bot, elige
+dos productos y pide la cotización en 5 toques. La cotización se guarda sin la IA, el resumen llega
+a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
+
+### Ciclo A1: modelo y migración (FR-013, R7, R11)
+
+- [ ] T003 [US1] Rojo: modelos sin migración:
+  - `CatalogLink` en `app/models/catalog_link.py`, con las columnas, `CHECK` y llaves de [data-model.md](data-model.md);
+  - en `app/models/quote.py`: `Quote.origin` (`QuoteOrigin`: `mensaje` o `catalogo`, por defecto `mensaje`), `Quote.order_key` con `UNIQUE (business_id, order_key)`, `Quote.catalog_link_id` (nulo, sin llave foránea) y `AiOutcome.NOT_USED = "not_used"`.
+
+  Pruebas en `tests/integration/test_migrations.py`:
+  - (a) `test_migraciones_coinciden_con_los_modelos` ya existe y debe fallar por las diferencias;
+  - (b) `upgrade` crea `catalog_link` y las columnas nuevas, y una cotización existente queda con `origin = 'mensaje'`;
+  - (c) el `CHECK` admite `not_used` y rechaza un valor desconocido;
+  - (d) `downgrade` borra todo lo nuevo y convierte `not_used` en `disabled`;
+  - (e) `CHECK quote_count BETWEEN 0 AND 5` y el `CHECK` de `channel`.
+
+  En `tests/integration/test_migrations_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte A en PostgreSQL 18 local.
+
+  Fallo esperado: las tablas y columnas no existen y la comparación con los modelos reporta diferencias.
+- [ ] T004 [US1] ⛔ ALTO del rojo A1. Commit `test(PED-118): …` con los modelos y las pruebas.
+- [ ] T005 [US1] Verde: la migración `migrations/versions/2026122x_<rev>_catalogo_por_enlace.py`, aditiva, con `batch_alter_table` para SQLite. Correr (f) contra PostgreSQL 18 local en Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`.
+
+### Ciclo A2: enlaces (FR-003, FR-004, FR-005, FR-021, R1)
+
+- [ ] T006 [US1] Rojo: esqueleto `app/services/catalog_links.py` (`issue_link`, `resolve_link` y `purge_expired_links`, las constantes `LINK_LIFETIME` y `LINK_MAX_QUOTES`) y `app/repositories/catalog_links.py`. Pruebas en `tests/unit/test_catalog_links.py`:
+  - (a) el token tiene al menos 43 caracteres URL-safe y dos emisiones dan tokens distintos;
+  - (b) en la base solo está `sha256(token)`: ninguna columna contiene el token;
+  - (c) `resolve_link` lo encuentra antes de las 23 h y devuelve `None` justo a las 23 h (time-machine);
+  - (d) un token inventado, uno vencido y uno con formato inválido dan el mismo `None`;
+  - (e) **el chat ya no existe después del vencimiento**: emitir, avanzar 23 h, abrir cualquier otro enlace y comprobar que la fila con ese `chat_ref` ya no está;
+  - (f) el enlace guarda su negocio, y un enlace del negocio 2 resuelve con `business_id = 2`;
+  - (g) los logs no contienen el token, el hash, el chat ni el usuario;
+  - (h) **al arrancar la aplicación** (`lifespan`), los enlaces vencidos se borran: con un enlace vencido en la base, `TestClient(create_app(...))` lo elimina sin que nadie abra nada.
+
+  Fallo esperado: `NotImplementedError`, y en (h) la fila sigue ahí.
+- [ ] T007 [US1] ⛔ ALTO del rojo A2. Commit.
+- [ ] T008 [US1] Verde de los enlaces. Commit.
+- [ ] T009 [US1] Mutación de las regresiones de A2, si alguna pasó antes del verde (por ejemplo (d), con `None` del esqueleto). Evidencia y commit.
+
+### Ciclo A3: selección y precios (FR-006, FR-008, FR-009, FR-021, R4, R6)
+
+- [ ] T010 [US1] Rojo: esqueleto `app/services/catalog_orders.py` (`parse_selection`, `price_selection` y los tipos `CatalogSelection` y `PricedSelection`). Pruebas en `tests/unit/test_catalog_orders.py`:
+  - (a) `parse_selection` lee `7x2` y `7:3x1`, descarta entradas inválidas, cantidades fuera de 1–999 y repetidos, y se queda con 30 ítems como máximo;
+  - (b) `price_selection` toma la etiqueta y el precio de `list_quotable_items`, y suma el total en pesos enteros;
+  - (c) un producto con presentaciones solo se cotiza por presentación;
+  - (d) un ítem desactivado o de otro negocio va a «no disponibles» y no suma (FR-021).
+
+  Fallo esperado: `NotImplementedError`.
+- [ ] T011 [US1] ⛔ ALTO del rojo A3. Commit.
+- [ ] T012 [US1] Verde. Commit. Si alguna prueba de A3 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+
+### Ciclo A4: el pedido (FR-009 a FR-012, SC-002, SC-003, R5, R6, R7)
+
+- [ ] T013 [US1] Rojo: esqueleto de `place_catalog_order` y de los tipos de `CatalogOrderResult`. Pruebas en `tests/unit/test_catalog_orders.py`:
+  - (a) guarda con `origin = 'catalogo'`, `ai_outcome = 'not_used'` y el siguiente número del negocio, con todas las líneas listas, sin por revisar, y la entrega (escenario 6, SC-002);
+  - (b) **no consulta la IA**: la firma no recibe extractor, y una prueba con `create_app` y la IA desactivada completa el pedido (SC-003);
+  - (c) el total vigente distinto de `seen_total` → `PriceChanged`, sin guardar ni subir el contador ni el número;
+  - (d) un ítem que dejó de estar → `ItemsUnavailable` con su etiqueta, sin guardar;
+  - (e) **el mismo `order_key` dos veces → una sola cotización**: la segunda vez es `AlreadyPlaced` y el contador no cambia;
+  - (f) **el sexto pedido con el mismo enlace → `LinkLimitReached`**, y el número del negocio no cambia;
+  - (g) selección vacía → `EmptySelection`;
+  - (h) FR-021: con el enlace del negocio 2 y un ítem del negocio 1 → `ItemsUnavailable`.
+
+  En `tests/integration/test_catalog_links_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (i) 10 pedidos simultáneos con `order_key` distintos sobre un enlace con 0 dejan exactamente 5 cotizaciones y `quote_count = 5`.
+
+  Fallo esperado: `NotImplementedError`.
+- [ ] T014 [US1] ⛔ ALTO del rojo A4. Commit.
+- [ ] T015 [US1] Verde de `place_catalog_order` (contrato [catalog-links.md](contracts/catalog-links.md), pasos 1 a 7). Correr (i) en PostgreSQL 18 local. Commit.
+- [ ] T016 [US1] Mutación:
+  - para (f) y (i): quitar `quote_count < 5` del `UPDATE` en PostgreSQL;
+  - para (e): quitar el `UNIQUE (business_id, order_key)` del modelo o el manejo de `IntegrityError`;
+  - para (c): comparar con el total guardado en lugar del vigente.
+
+  Evidencia y commit.
+
+### Ciclo A5: textos, botón y canales (FR-001, FR-020, R2, R3, R10)
+
+- [ ] T017 [US1] Cambiar las 4 pruebas existentes que exigen `/catalogo` y contradicen FR-001, como aprobó el autor el 2026-12-23: `tests/unit/test_telegram_replies.py:89` y `:261` afirman que el texto no tiene ningún comando (`re.search(r"/\w+", text) is None`); `tests/integration/test_telegram_webhook.py:235` y `:357` afirman además el botón «Ver catálogo» en `reply_markup`. No se usa «no contiene /». Van en el rojo de A5.
+- [ ] T018 [US1] Rojo. En `tests/unit/test_telegram_replies.py`:
+  - (a) `start_text(has_catalog=True)` y `NO_ORDER_TEXT` no contienen «/» y mencionan «Ver catálogo»;
+  - (b) `start_text(has_catalog=False)` no menciona el botón;
+  - (c) `catalog_summary_text(quote)` trae cada línea, el total igual a `quote_total(quote)` y no trae ids ni enlaces internos;
+  - (d) `owner_notice` de una cotización del catálogo (`not_used`) **no dice «la IA no pudo procesarla»** y usa `channel_label`;
+  - (d2) `ai_failed` es falso con `ok` y con `not_used`, y verdadero con `timeout`, `provider_error`, `invalid_output` y `disabled`; `quote_reply` de una cotización `not_used` no responde «Recibimos tu mensaje; el dueño lo revisará.»;
+
+  En `tests/unit/test_channels.py` (nuevo):
+  - (e) `TelegramBot.send_message` con `reply_markup` lo envía en el JSON y sin él no envía la clave (`MockTransport`);
+  - (f) `TelegramSender.send_with_catalog_button` usa `web_app` con un chat privado y `https`;
+  - (g) usa `url` en un grupo o con `http`;
+  - (h) el texto del botón es «Ver catálogo».
+
+  Esqueletos con `NotImplementedError`.
+- [ ] T019 [US1] ⛔ ALTO del rojo A5. Commit.
+- [ ] T020 [US1] Verde. Commit. Si alguna prueba de A5 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+
+### Ciclo A6: el bot entrega el botón (FR-001, FR-014, escenario 1)
+
+- [ ] T021 [US1] Rojo en `tests/integration/test_telegram_webhook.py`:
+  - (a) un saludo recibe `start_text(has_catalog=True)` con el botón, y se crea un enlace para ese chat y ese negocio;
+  - (b) la guía (mensaje sin pedido) y `/catalogo` traen el botón;
+  - (c) un pedido en el que nada se reconoció trae el botón;
+  - (d) **con el catálogo vacío**, ningún mensaje lleva el botón ni se crea un enlace;
+  - (e) **(regresión)** un pedido por texto libre sigue funcionando igual (FR-014);
+  - (f) en un grupo, el botón es `url`;
+  - (g) los logs no llevan el token ni el chat.
+
+  Fallo esperado: no hay `reply_markup` y no se crea el enlace.
+- [ ] T022 [US1] ⛔ ALTO del rojo A6. Commit.
+- [ ] T023 [US1] Verde en `app/routers/telegram.py`: emitir el enlace con `issue_link` y enviar con `channel_senders["telegram"]`. Commit.
+- [ ] T024 [US1] Mutación de (e). Evidencia y commit.
+
+### Ciclo A7: las páginas del catálogo (escenarios 2 a 10, casos límite, SC-004, SC-005, FR-021)
+
+- [ ] T025 [US1] Rojo: `PUBLIC_PREFIXES` en `app/security.py`, y el esqueleto de `app/routers/catalog_page.py` y de sus plantillas. Pruebas en `tests/integration/test_catalog_page.py`:
+  - (a) escenario 2: «Agregar» deja cantidad 1, con «+», «−» y «Quitar»;
+  - (b) escenario 3: cada presentación con su precio y su «Agregar», y el producto sin botón;
+  - (c) escenario 4: la barra muestra la cantidad y el total del servidor;
+  - (d) escenario 5 y FR-024: el resumen con la entrega opcional y «Pedir cotización»; los campos de dirección y día están dentro del bloque que aparece solo al elegir domicilio o recoger, y pedir sin ningún dato de entrega funciona;
+  - (e) escenarios 6 y 7 y FR-002: sin sesión, sin registro y sin datos de contacto, se guarda sin otra confirmación, `303` a `/listo/{order_key}`, la página muestra el resumen, el canal recibe el mismo texto y el dueño el aviso;
+  - (f) escenario 8: el detalle del dueño dice «Llegó por el catálogo» y no muestra el aviso de la IA;
+  - (g) escenario 9: «Seguir eligiendo» conserva la selección, y recargar el resumen también;
+  - (h) escenario 10: sin selección, «Ver pedido» está deshabilitado y `GET /pedido` redirige al catálogo;
+  - (i) caso límite, precio que cambia: `409`, el total nuevo y nada guardado; al confirmar otra vez, se guarda;
+  - (j) caso límite, producto que deja de estar: se nombra, se quita y el resto se conserva;
+  - (k) caso límite, doble envío del mismo formulario: una sola cotización y el mismo `303`;
+  - (l) caso límite, enlace vencido o inventado: el mismo `404` y el mismo texto en los dos;
+  - (m) caso límite, enlace reenviado: la página no muestra el chat, el @usuario ni cotizaciones, y el resumen llega al chat original;
+  - (n) caso límite, falla el envío al chat: la cotización queda, la página muestra el resumen y el dueño recibe el aviso;
+  - (o) el sexto pedido: `429` con un mensaje que dice qué hacer;
+  - (p) FR-021: el enlace del negocio 2 solo muestra y cotiza productos del negocio 2;
+  - (q) SC-003: todo el recorrido con la IA desactivada (`extractor = None`);
+  - (r) SC-004: el total del resumen en el chat es igual al total del detalle del dueño;
+  - (s) **SC-005 e historia 4, escenario 1**: con un enlace de `"whatsapp"` y un `RecordingSender` de `tests/doubles.py` inyectado en `app.state.channel_senders`, el resumen llega a ese canal y Telegram no recibe nada para el cliente;
+  - (t) los logs no contienen el token, el chat, el @usuario ni las etiquetas del pedido;
+  - (u) **(regresión)** el pedido por texto libre en la web sigue igual (FR-014);
+  - (v) confirmación: `GET /pedir/{token}/listo/{order_key}` sin sesión responde 200 con el `order_key` de una cotización de ese enlace, y 404 con la página de enlace no válido con un `order_key` de otro enlace o inventado; después del vencimiento (time-machine), 404 también con el propio;
+  - (w) HTMX: «Agregar» con `HX-Request` responde solo la tarjeta del producto y la barra (`hx-swap-oob`), y la forma de la página lleva `hx-get`, `hx-push-url="true"` y `hx-target`; sin `HX-Request`, la página entera vuelve con el ancla `#p-{id}` en la acción del formulario; la página carga HTMX con `integrity`;
+  - (x) un enlace de un canal sin sender registrado responde `503` con «Este canal todavía no está disponible…» en todas las rutas `/pedir/…`, sin guardar nada; la aplicación de producción (`create_app`) solo registra `"telegram"`.
+
+  Fallo esperado: `NotImplementedError` o 303 al login (la ruta todavía no es pública).
+- [ ] T026 [US1] ⛔ ALTO del rojo A7. Commit.
+- [ ] T027 [US1] Verde: rutas, plantillas `app/templates/catalog_page/*.html` (Pico.css, barra fija, color guayaba RD-3 y mensajes con ícono RD-4), `channel_senders` en `app/main.py` y «Llegó por el catálogo» en `app/templates/quotes/detail.html`. Commit.
+- [ ] T028 [US1] Mutación de las regresiones de A7. Evidencia y commit.
+
+### Ciclo A8: toques, accesibilidad, protección de rutas, arquitectura y logs de acceso (FR-007, FR-022, FR-023, RD-2, R3, R12)
+
+- [ ] T029 [US1] Rojo:
+  - `tests/integration/test_catalog_taps.py`: (a) un ayudante con `html.parser` que toca por el texto visible cuenta 5 toques desde «Ver catálogo» para dos productos sin presentaciones y (b) para dos con presentaciones, y la cotización queda guardada (FR-022). El recorrido se hace dos veces: siguiendo `hx-get` con la cabecera `HX-Request` y la dirección de `hx-push-url`, y sin HTMX; los dos cuentan 5; (c) el recorrido tiene solo dos pantallas, catálogo y resumen, más la de confirmación, y cada una tiene un solo botón principal abajo que dice con palabras lo que hace (FR-023).
+  - FR-007 (estructura): (d) `meta viewport`; (e) cada «Agregar» tiene nombre accesible con el producto; (f) la barra con `aria-live`; (g) los mensajes con `role="alert"` e ícono; (h) el CSS de toque mínimo de 44 px.
+  - `tests/integration/test_route_protection.py`: (i) **(regresión)** cada ruta no pública de `app.routes`, en cada método que declara, responde 303 a `/login` sin sesión; (j) ninguna ruta de gestión empieza con un prefijo público.
+  - `tests/unit/test_arquitectura_canales.py`: (k) **(regresión)** `CHANNEL_ADAPTERS` suma `app/routers/catalog_page.py` y `app/services/channels.py`, los nombres prohibidos suman `effective_price`, `next_quote_number` y `list_active_products_with_variants`, y ningún adaptador importa `app.repositories`.
+  - `tests/unit/test_log_redaction.py`: (l) el filtro de `uvicorn.access` cambia `/pedir/<token>` por `/pedir/***`.
+  - RD-3: (m) el CSS de la página define el color de acción `#c4183c` y `#cf2c4e` en modo oscuro.
+  - Principio VI: (n) las páginas `/pedir/…` llevan `<meta name="referrer" content="no-referrer">` y la cabecera `Referrer-Policy: no-referrer`, para que el token no salga hacia el CDN de Pico.css.
+
+  Fallo esperado: lo que falte de la estructura y `NotImplementedError` en el filtro. (i) y (k) pueden pasar desde el principio.
+- [ ] T030 [US1] ⛔ ALTO del rojo A8. Commit.
+- [ ] T031 [US1] Verde, con el filtro instalado en `_configure_logging`. Commit.
+- [ ] T032 [US1] Mutación:
+  - para (i): quitar `require_owner` de una ruta de gestión o agregar `"/productos"` a los prefijos;
+  - para (k): importar `effective_price` en `catalog_page.py`.
+
+  Evidencia y commit.
+
+### Cierre de la parte A
+
+- [ ] T033 Contratos: `specs/004-cotizacion-con-ia/contracts/quote-service.md` (origen, `not_used` y `order_key`) y `specs/008-mensajes-sin-pedido/contracts/quote-service.md` (textos con el botón); `docs/despliegue.md` (borrado diferido del chat y filtro del registro de accesos).
+- [ ] T034 Refactor si hace falta. Correr `uv run pytest` (cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`.
+- [ ] T035 Tabla de requisito, prueba y archivo para cada FR y SC de la parte A, marcando lo no cubierto y lo que es de B o C. SC-001 y SC-007 son pruebas con 5 personas: no se automatizan y quedan como verificación manual en `quickstart.md`. Marcar las casillas y hacer el commit `docs(PED-118): …`.
+- [ ] T036 `git push -u origin feature/PED-118-catalogo-con-fotos`, mostrar `git log origin/main..HEAD --oneline` y pausar Kindex. Sin PR: lo abre el autor.
+
+---
+
+# Parte B: secciones (historia 3), en su propio PR
+
+- [ ] T037 [US3] Rojo: modelo `CatalogSection`, `product.section_id`, migración y pruebas de migración (SQLite y PostgreSQL local).
+- [ ] T038 [US3] ⛔ ALTO, verde y commit.
+- [ ] T039 [US3] Rojo: servicio de secciones (crear, renombrar, ordenar, eliminar dejando los productos sin sección y rechazar un nombre repetido sin contar mayúsculas ni tildes, escenarios 5 y 6) en `tests/unit/test_sections.py`.
+- [ ] T040 [US3] ⛔ ALTO, verde y commit.
+- [ ] T041 [US3] Rojo: páginas del dueño `/secciones…` y `/productos/{id}/seccion` (protegidas; la prueba de RD-2 las cubre sola) y el catálogo agrupado (escenarios 1 a 4: orden, «Otros» al final, sin título con una sola lista, sin secciones vacías, saltos por ancla).
+- [ ] T042 [US3] ⛔ ALTO, verde, mutaciones, cierre, push y PR del autor.
+
+# Parte C: fotos (historia 2, ADR 0008), en su propio PR
+
+- [ ] T043 [US2] Justificar Pillow en este plan y agregarla con `uv add`, solo en la rama de la parte C.
+- [ ] T044 [US2] Rojo: modelo `ProductPhoto`, migración y pruebas de migración.
+- [ ] T045 [US2] ⛔ ALTO, verde y commit.
+- [ ] T046 [US2] Rojo: servicio de fotos en `tests/unit/test_photos.py`:
+  - el tipo real del archivo, no la extensión;
+  - hasta 10 MB, reducida a 150 KB o menos, en WebP y sin EXIF (escenario 5);
+  - reemplazar cambia `photo_key` (escenario 2);
+  - un archivo inválido conserva la foto anterior (escenario 3);
+  - la foto de otro negocio responde como inexistente.
+- [ ] T047 [US2] ⛔ ALTO, verde y commit.
+- [ ] T048 [US2] Rojo: `GET /fotos/{photo_key}` (público, `Cache-Control immutable`), `POST /productos/{id}/foto` y `/foto/eliminar` (protegidos), la foto o la imagen genérica en el catálogo con `alt` igual al nombre (FR-007), y SC-006 medido con 30 fotos.
+- [ ] T049 [US2] ⛔ ALTO, verde, mutaciones, cierre, push y PR del autor.
+
+---
+
+## Dependencias
+
+- Parte A: A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → cierre. A5 solo depende de A1 y podría ir antes de A2, pero se mantiene en serie por los altos.
+- La parte B necesita la A fusionada. La parte C necesita la A, y conviene que vaya después de la B para que el catálogo agrupado ya exista.
+
+## Estrategia
+
+El MVP es la parte A: el cliente pide tocando, sin fotos ni secciones, que es lo que pidió el autor
+y ya cumple el criterio principal. B y C mejoran la presentación sin cambiar el recorrido de 5
+toques.
