@@ -54,14 +54,24 @@ def test_lee_productos_y_presentaciones_con_su_cantidad() -> None:
     ],
 )
 def test_descarta_lo_invalido_y_las_cantidades_fuera_de_1_a_999(value: str) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: con `\\d` en lugar de `[0-9]` en la
+    expresión de la selección, falla el caso del dígito árabe («\\u0667x1») con
+    `AssertionError: assert CatalogSelect... == CatalogSelect...`.
+    """
     assert parse_selection([value, "5x1"]) == _selection(("5", 1))
 
 
 def test_un_item_repetido_queda_una_vez_con_la_primera_cantidad() -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin descartar los repetidos, falla con
+    `AssertionError: assert CatalogSelect... == CatalogSelect...`.
+    """
     assert parse_selection(["7x2", "5x1", "7x9"]) == _selection(("7", 2), ("5", 1))
 
 
 def test_se_queda_con_los_primeros_30_items() -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: sin el corte a 30, falla con
+    `AssertionError: assert ['1', '2', ...] == ['1', '2', ...]`.
+    """
     selection = parse_selection([f"{n}x1" for n in range(1, 41)])
 
     assert [item.item_key for item in selection.items] == [str(n) for n in range(1, 31)]
@@ -166,6 +176,10 @@ def test_una_presentacion_desactivada_queda_como_no_disponible_con_su_nombre(
 def test_un_producto_de_otro_negocio_no_se_cotiza_ni_revela_su_nombre(
     session: Session, ref: ReferenceCatalog
 ) -> None:
+    """Sensibilidad verificada por mutación el 2026-12-23: buscando el nombre sin filtrar por
+    negocio (`session.get(Product, …)`), falla con `AssertionError: assert ('Producto secreto de
+    B',) == ('Un producto... disponible',)`.
+    """
     other = add_business(session, "Negocio B")
     secret = catalog.create_product(
         session, ProductInput(name="Producto secreto de B", price=9900), business_id=other
