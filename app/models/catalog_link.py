@@ -40,11 +40,12 @@ class CatalogLink(SQLModel, table=True):
             ["business_id"], ["business.id"], name="fk_catalog_link_business", ondelete="RESTRICT"
         ),
         UniqueConstraint("id", "business_id", name="uq_catalog_link_id_business"),
+        UniqueConstraint("token_hash", name="uq_catalog_link_token_hash"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
     business_id: int
-    token_hash: str = Field(max_length=TOKEN_HASH_LENGTH, unique=True)
+    token_hash: str = Field(max_length=TOKEN_HASH_LENGTH)
     channel: str = Field(max_length=16)
     chat_ref: str = Field(max_length=CHAT_REF_MAX_LENGTH)
     customer_username: str | None = Field(default=None, max_length=USERNAME_MAX_LENGTH)

@@ -267,6 +267,30 @@ todos. El `downgrade` se ejecuta con el código de PED-112, que es el que tiene 
 **antes** del rollback de Render: la versión anterior no conoce la revisión `281a92525a72` y no
 podría revertirla. Con varios negocios, la recuperación es la rama de respaldo.
 
+## Despliegue de PED-118, parte A (catálogo por enlace)
+
+PED-118 trae la migración `5d0c3e7a9b21`, que es aditiva:
+
+- crea la tabla `catalog_link`;
+- agrega a `quote` las columnas `origin`, con `mensaje` para todas las existentes, `order_key` y
+  `catalog_link_id`;
+- admite el valor `not_used` en `ai_outcome`.
+
+Corre sola con `alembic upgrade head`, como la de PED-112.
+
+**Revertir la migración** (`alembic downgrade 281a92525a72`) funciona con cualquier cantidad de
+negocios, pero **pierde información**:
+
+- las cotizaciones del catálogo pasan de `not_used` a `disabled`, porque el `CHECK` anterior no
+  admite el valor nuevo;
+- se pierden `origin`, `order_key` y `catalog_link_id`, así que las cotizaciones del catálogo
+  dejan de distinguirse de las de mensaje;
+- se borran todos los enlaces vigentes, y sus clientes tendrán que escribir al bot para recibir
+  uno nuevo.
+
+Como en PED-112, el `downgrade` se ejecuta con el código de PED-118 y **antes** del rollback de
+Render.
+
 ## Recuperación (rollback)
 
 | Situación | Acción | Efecto |

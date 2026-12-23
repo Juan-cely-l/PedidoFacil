@@ -23,6 +23,7 @@ from app.db import build_engine
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 VARIANTS_REVISION = "e9fd0f23227f"
 QUOTES_REVISION = "614686bd97d9"
+BUSINESS_REVISION = "281a92525a72"
 
 
 @pytest.fixture
@@ -598,9 +599,18 @@ def test_la_reversion_con_un_negocio_conserva_los_datos(
 def test_la_reversion_con_dos_negocios_falla_y_no_cambia_nada(
     alembic_config: Config, legacy: Legacy
 ) -> None:
+    """La reversión de PED-112 se niega con dos negocios y deja la base como estaba.
+
+    Desde PED-118 (2026-12-23) hay una migración encima, y bajar a `QUOTES_REVISION` la revierte
+    primero, lo que sí está permitido y quita sus columnas de `quote`. Por eso la prueba baja
+    antes a la revisión de PED-112 (`281a92525a72`), toma ahí la foto de «antes» y, desde ese
+    punto, comprueba que bajar a `QUOTES_REVISION` se niega sin cambiar nada. La comparación es la
+    misma de siempre: todas las columnas y todas las filas.
+    """
     conn = legacy.connection
     _require_business_table(conn)
     conn.execute(text("INSERT INTO business (name, last_quote_number) VALUES ('Negocio B', 0)"))
+    command.downgrade(alembic_config, BUSINESS_REVISION)
     before = _take_snapshot(conn)
 
     # FR-010: revertir mezclaría los datos de los dos negocios en uno solo.
@@ -642,7 +652,6 @@ def test_borrar_un_negocio_con_datos_falla(fk_connection: Connection) -> None:
 
 # PED-118, parte A: enlaces del catálogo y origen de la cotización (research R7 y R11)
 
-BUSINESS_REVISION = "281a92525a72"
 CATALOG_LINK_COLUMNS = {
     "id",
     "business_id",
