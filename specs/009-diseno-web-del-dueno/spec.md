@@ -57,8 +57,8 @@ lista y distinguirlas sin entrar.
 
 ### Historia 3 - La misma línea en toda la web (Prioridad: P2)
 
-**Prueba independiente**: recorrer entrar, cotizaciones, nueva cotización y productos a 360 px, en
-modo claro y oscuro.
+**Prueba independiente**: recorrer entrar, cotizaciones, nueva cotización y productos a 360, 768 y
+1280 px, en modo claro y oscuro.
 
 1. **Dado** cualquier página del dueño, **entonces** usa los mismos colores, letra, botones y
    espacios.
@@ -126,7 +126,8 @@ modo claro y oscuro.
 - **SC-001**: Juan Esteban resuelve una cotización con una presentación faltante desde su celular en
   menos de 15 segundos después de abrirla.
 - **SC-002**: A 360, 768 y 1280 px, en claro y oscuro, ninguna página del dueño se desplaza hacia los
-  lados.
+  lados. Se comprueba en la web construida, con capturas en el PR de la implementación; haber
+  probado el prototipo no lo reemplaza.
 - **SC-003**: Las pruebas de precios, totales, permisos y separación entre negocios pasan sin cambiar
   lo que comprueban.
 
