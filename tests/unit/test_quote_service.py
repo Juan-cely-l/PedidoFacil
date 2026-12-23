@@ -6,6 +6,7 @@ catálogo de referencia, nunca de la extracción simulada, que no puede traerlos
 
 import asyncio
 import datetime
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -1561,13 +1562,20 @@ def test_un_mensaje_descartado_no_consume_numero(
         ),
     ],
 )
+@pytest.mark.usefixtures("ref")
 def test_el_log_de_un_descarte_dice_solo_el_motivo(
     session: Session,
-    ref: ReferenceCatalog,
     app_log: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
     message: str,
     expected: str,
 ) -> None:
+    # Nivel y propagación como los deja create_app, fijados aquí para no depender del orden:
+    # sin ellos, corriendo sola, el INFO no se registra o se captura dos veces (por el raíz).
+    app_log.set_level(logging.DEBUG)
+    app_log.set_level(logging.DEBUG, logger="pedidofacil")
+    monkeypatch.setattr(logging.getLogger("pedidofacil"), "propagate", False)
+
     _channel(session, message, quote_agent(_model()))
 
     quote_logs = [r.getMessage() for r in app_log.records if r.name == "pedidofacil.quotes"]
