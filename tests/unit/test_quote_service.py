@@ -8,6 +8,7 @@ import asyncio
 import datetime
 import time
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -23,10 +24,10 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.models.fallback import FallbackModel
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models.business import Business
-from app.models.catalog import Product, ProductVariant
+from app.models.catalog import Product, ProductInput, ProductVariant
 from app.models.quote import (
     AiOutcome,
     DeliveryInput,
@@ -37,7 +38,8 @@ from app.models.quote import (
     ReviewReason,
 )
 from app.repositories import quotes as quotes_repository
-from app.services import quotes
+from app.services import catalog, quotes
+from app.services.greetings import GREETING_PHRASES
 from app.services.quote_ai import QuoteExtraction
 from tests.banco_mensajes import MENSAJES
 from tests.doubles import (
@@ -1338,3 +1340,285 @@ def test_si_guardar_la_cotizacion_falla_el_contador_del_negocio_no_avanza(
     assert stored is not None
     assert stored.last_quote_number == 5
     assert _quote(session, "un cafe", coffee(), business_id=business).number == 6
+
+
+# PED-117: mensajes de un canal (specs/008-mensajes-sin-pedido, research R1 a R6)
+
+
+def _channel(
+    session: Session,
+    message: str,
+    extractor: Agent[None, QuoteExtraction] | None,
+    *,
+    timeout: float = 10,
+) -> quotes.ChannelResult:
+    return asyncio.run(
+        quotes.quote_channel_message(
+            session,
+            message,
+            extractor=extractor,
+            timeout_seconds=timeout,
+            today=TODAY,
+            now=NOW,
+            business_id=1,
+        )
+    )
+
+
+def _counter(session: Session, business_id: int = 1) -> int:
+    """El contador de la numeración del negocio, leído de la base y no de la sesión."""
+    return session.exec(select(Business.last_quote_number).where(Business.id == business_id)).one()
+
+
+def _stored_count(session: Session) -> int:
+    return len(quotes.list_quotes(session, business_id=1))
+
+
+def _saved(result: quotes.ChannelResult) -> Quote:
+    assert isinstance(result, quotes.QuoteSaved)
+    return result.quote
+
+
+# Modos de la IA: el modelo (si hay) y el tiempo límite. El modelo cuenta sus llamadas.
+_AI_MODES: dict[str, Callable[[ReferenceCatalog], tuple[ScriptedModel | None, float]]] = {
+    "activa": lambda ref: (_model(line_payload(ref.cafe_id, None, 1)), 10),
+    "falla": lambda _ref: (failing_model(503), 10),
+    "tarda": lambda _ref: (slow_model(1), 0.05),
+    "sin_extractor": lambda _ref: (None, 10),
+}
+
+
+@pytest.mark.parametrize("mode", list(_AI_MODES))
+@pytest.mark.parametrize("phrase", GREETING_PHRASES)
+def test_un_saludo_no_consulta_la_ia_no_se_guarda_ni_consume_numero(
+    session: Session, ref: ReferenceCatalog, phrase: str, mode: str
+) -> None:
+    # SC-001 y FR-002: con la IA activa, caída o desactivada.
+    model, timeout = _AI_MODES[mode](ref)
+    before = _counter(session)
+
+    result = _channel(session, phrase, quote_agent(model) if model else None, timeout=timeout)
+
+    assert result == quotes.GreetingOnly()
+    if model is not None:
+        assert model.calls == 0
+    assert _stored_count(session) == 0
+    assert _counter(session) == before
+
+
+def test_con_el_catalogo_vacio_un_saludo_responde_que_no_hay_nada_cotizable(
+    session: Session,
+) -> None:
+    model = _model()
+
+    with pytest.raises(quotes.NothingToQuoteError):
+        _channel(session, "hola", quote_agent(model))
+
+    assert model.calls == 0
+
+
+def test_un_saludo_demasiado_largo_se_rechaza_por_largo_sin_llamar_a_la_ia(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    model = _model()
+
+    with pytest.raises(quotes.MessageTooLongError):
+        _channel(session, "hola " * 500, quote_agent(model))
+
+    assert model.calls == 0
+
+
+def test_escenario_2_un_mensaje_sin_pedido_no_se_guarda_ni_consume_numero(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    model = _model()
+    before = _counter(session)
+
+    result = _channel(session, "¿hasta qué hora atienden?", quote_agent(model))
+
+    assert result == quotes.NoOrder()
+    assert model.calls == 1
+    assert _stored_count(session) == 0
+    assert _counter(session) == before
+
+
+def test_escenario_3_un_saludo_con_pedido_se_cotiza(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    pan = catalog.create_product(session, ProductInput(name="Pan", price=1500), business_id=1)
+    model = _model(line_payload(pan.id, None, 2, "2 panes"))
+
+    quote = _saved(_channel(session, "hola, quiero 2 panes", quote_agent(model)))
+
+    assert model.calls == 1
+    assert quote.id is not None
+    assert [(line.label, line.quantity, line.status) for line in quote.lines] == [
+        ("Pan", 2, LineStatus.LISTA)
+    ]
+
+
+def test_escenario_4_lo_que_no_esta_en_el_catalogo_se_guarda_por_revisar(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    model = _model(line_payload(None, None, 1, "unas empanadas"))
+
+    quote = _saved(_channel(session, "quiero unas empanadas", quote_agent(model)))
+
+    assert [line.status for line in quote.lines] == [LineStatus.POR_REVISAR]
+
+
+@pytest.mark.parametrize(
+    "delivery",
+    [
+        pytest.param({"delivery_date": {"kind": "weekday", "weekday": 5}}, id="fecha"),
+        pytest.param({"delivery_date": {"kind": "unknown"}}, id="fecha_por_revisar"),
+        pytest.param({"delivery_time": "a las 3 de la tarde"}, id="hora"),
+        pytest.param({"delivery_time": "cuando puedan"}, id="hora_por_revisar"),
+        pytest.param({"delivery_mode": "recoger"}, id="modalidad"),
+        pytest.param({"delivery_address": "Calle 10 # 5-20"}, id="direccion"),
+    ],
+)
+def test_escenario_5_solo_datos_de_entrega_se_guarda_sin_lineas(
+    session: Session, ref: ReferenceCatalog, delivery: dict[str, object]
+) -> None:
+    quote = _saved(_channel(session, "para el sábado a las 3", quote_agent(_model(**delivery))))
+
+    assert quote.id is not None
+    assert quote.ai_outcome == AiOutcome.OK
+    assert quote.lines == []
+    # Lo que la IA encontró se ve también en la cotización guardada, que es lo que lee el aviso.
+    assert quotes.has_delivery_data(quote)
+
+
+@pytest.mark.parametrize(
+    ("mode", "outcome"),
+    [
+        ("falla", AiOutcome.PROVIDER_ERROR),
+        ("tarda", AiOutcome.TIMEOUT),
+        ("sin_extractor", AiOutcome.DISABLED),
+    ],
+)
+def test_escenario_6_con_la_ia_caida_un_mensaje_que_no_es_saludo_se_guarda(
+    session: Session, ref: ReferenceCatalog, mode: str, outcome: AiOutcome
+) -> None:
+    model, timeout = _AI_MODES[mode](ref)
+
+    result = _channel(
+        session, "hola, quiero pan", quote_agent(model) if model else None, timeout=timeout
+    )
+
+    quote = _saved(result)
+    assert quote.id is not None
+    assert quote.ai_outcome == outcome
+
+
+def test_un_emoji_solo_se_trata_como_mensaje_normal(
+    session: Session, ref: ReferenceCatalog
+) -> None:
+    model = _model()
+
+    result = _channel(session, "👋", quote_agent(model))
+
+    assert model.calls == 1
+    assert result == quotes.NoOrder()
+
+
+@pytest.mark.parametrize(
+    ("message", "discard_model"),
+    [
+        pytest.param("hola", _model, id="saludo"),
+        pytest.param("¿hasta qué hora atienden?", _model, id="sin_pedido"),
+    ],
+)
+def test_un_mensaje_descartado_no_consume_numero(
+    session: Session,
+    ref: ReferenceCatalog,
+    message: str,
+    discard_model: Callable[[], ScriptedModel],
+) -> None:
+    # FR-003: descartado → pedido → pedido.
+    start = _counter(session)
+
+    discarded = _channel(session, message, quote_agent(discard_model()))
+    after_discard = _counter(session)
+    coffee = line_payload(ref.cafe_id, None, 1)
+    first = _saved(_channel(session, "un cafe", quote_agent(_model(coffee))))
+    second = _saved(_channel(session, "otro cafe", quote_agent(_model(coffee))))
+
+    assert not isinstance(discarded, quotes.QuoteSaved)
+    assert after_discard == start
+    assert (first.number, second.number) == (start + 1, start + 2)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        pytest.param("Hola, buenas tardes!", "Mensaje descartado: motivo=saludo", id="saludo"),
+        pytest.param(
+            "¿hasta qué hora atienden el domingo?",
+            "Mensaje descartado: motivo=sin_pedido",
+            id="sin_pedido",
+        ),
+    ],
+)
+def test_el_log_de_un_descarte_dice_solo_el_motivo(
+    session: Session,
+    ref: ReferenceCatalog,
+    app_log: pytest.LogCaptureFixture,
+    message: str,
+    expected: str,
+) -> None:
+    _channel(session, message, quote_agent(_model()))
+
+    quote_logs = [r.getMessage() for r in app_log.records if r.name == "pedidofacil.quotes"]
+    assert quote_logs == [expected]
+    assert all(message not in record.getMessage() for record in app_log.records)
+
+
+def _bare_quote(**fields: Any) -> Quote:
+    return Quote(
+        business_id=1,
+        number=1,
+        customer_message="mensaje del cliente",
+        created_at=NOW,
+        ai_outcome=AiOutcome.OK,
+        **fields,
+    )
+
+
+def test_una_cotizacion_sin_datos_de_entrega_no_los_tiene() -> None:
+    assert not quotes.has_delivery_data(_bare_quote())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"delivery_date": TODAY}, id="fecha"),
+        pytest.param({"delivery_time": datetime.time(15, 0)}, id="hora"),
+        pytest.param({"delivery_mode": "recoger"}, id="modalidad"),
+        pytest.param({"delivery_address": "Calle 10 # 5-20"}, id="direccion"),
+        pytest.param({"delivery_date_needs_review": True}, id="fecha_por_revisar"),
+        pytest.param({"delivery_time_needs_review": True}, id="hora_por_revisar"),
+    ],
+)
+def test_cualquier_dato_de_entrega_cuenta_aunque_quede_por_revisar(
+    fields: dict[str, Any],
+) -> None:
+    assert quotes.has_delivery_data(_bare_quote(**fields))
+
+
+@pytest.mark.parametrize(
+    "message", ["hola", "¿hasta qué hora atienden?"], ids=["saludo", "sin_pedido"]
+)
+def test_en_la_web_un_saludo_o_un_mensaje_sin_pedido_se_guarda(
+    session: Session, ref: ReferenceCatalog, message: str
+) -> None:
+    """FR-006: la web siempre guarda y consulta la IA (regresión: pasa con el código actual)."""
+    model = _model()
+
+    quote = _quote(session, message, model)
+
+    assert model.calls == 1
+    assert quote.id is not None
+    assert quote.lines == []
+    assert _stored_count(session) == 1

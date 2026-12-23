@@ -102,7 +102,7 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - (i) numeración (FR-003), parametrizada por saludo y por mensaje sin pedido: descartado → pedido → pedido. Se afirma que `Business.last_quote_number` del negocio es el mismo antes y después del descartado, y que los dos pedidos tienen números consecutivos que siguen al valor inicial del contador (n + 1 y n + 2);
   - (j) logs: un saludo deja exactamente el registro `Mensaje descartado: motivo=saludo` y un mensaje sin pedido exactamente `Mensaje descartado: motivo=sin_pedido` (se compara `record.getMessage()` completo en `pedidofacil.quotes`), y ningún registro contiene el mensaje del cliente;
   - (k) `has_delivery_data`: falso para una cotización sin datos de entrega; verdadero con cada uno de fecha, hora, modalidad, dirección, `delivery_date_needs_review` y `delivery_time_needs_review`;
-  - (l) **(regresión)** `quote_message` (la web) guarda «hola» y un mensaje sin pedido como borradores (FR-006);
+  - (l) **(regresión)** `quote_message` (la web) guarda «hola» y un mensaje sin pedido como borradores y consulta la IA (`model.calls == 1`) (FR-006);
   - (m) un «saludo» de más de 2000 caracteres (`"hola " * 500`) lanza `MessageTooLongError` y `model.calls == 0` (research R4, paso 1).
 
   Fallo esperado: `NotImplementedError` en (a) a (k) y en (m). La (l) pasa con el código actual.
@@ -114,7 +114,7 @@ recibe la bienvenida y la lista de cotizaciones no cambia.
   - agregar el `logger.info` de descarte, con el motivo solamente.
 
   Commit `feat(PED-117): …`.
-- [ ] T011 [US1] Mutación de T008 (l): aplicar el descarte de saludos dentro de `quote_message` en `app/services/quotes.py`. Mutar también lo que el rojo no distinguió: pedir el número antes de decidir, para (i), y quitar `_found_delivery`, para (f). Evidencia y commit.
+- [ ] T011 [US1] Mutación de T008 (l): aplicar el descarte de saludos dentro de `quote_message` en `app/services/quotes.py`. Mutar también: que el núcleo se salte la IA si es saludo pero `quote_message` guarde igual, para (l) (`model.calls == 1`); pedir el número antes de decidir, para (i); quitar `_found_delivery`, para (f); y comprobar el saludo antes que el catálogo, para (b). Evidencia y commit.
 
 ### Ciclo 3: aviso del escenario 5 (FR-007)
 

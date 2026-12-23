@@ -9,6 +9,7 @@ import asyncio
 import datetime
 import logging
 import time
+from dataclasses import dataclass
 
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent
@@ -86,6 +87,30 @@ class ItemNotQuotableError(Exception):
 
 class QuoteLineNotFoundError(Exception):
     """La línea no existe o es de otra cotización."""
+
+
+# Resultado del servicio del canal (PED-117, FR-008; research R1). Solo `QuoteSaved` lleva
+# cotización: un saludo o un mensaje sin pedido no son errores ni guardan nada.
+
+
+@dataclass(frozen=True)
+class QuoteSaved:
+    """El mensaje se guardó como cotización (escenarios 3 a 6)."""
+
+    quote: Quote
+
+
+@dataclass(frozen=True)
+class GreetingOnly:
+    """Solo un saludo: no se consultó la IA, no se guardó nada ni se pidió número (escenario 1)."""
+
+
+@dataclass(frozen=True)
+class NoOrder:
+    """La IA respondió bien sin productos ni datos de entrega: no se guardó nada (escenario 2)."""
+
+
+ChannelResult = QuoteSaved | GreetingOnly | NoOrder
 
 
 def build_lines(extraction: QuoteExtraction, items: list[QuotableItem]) -> list[LineDraft]:
@@ -233,6 +258,23 @@ async def quote_message(  # noqa: PLR0913  (contrato: today y now se inyectan pa
     return saved
 
 
+async def quote_channel_message(  # noqa: PLR0913  (misma firma que quote_message)
+    session: Session,
+    message: str,
+    *,
+    business_id: int,
+    extractor: Agent[None, QuoteExtraction] | None,
+    timeout_seconds: float,
+    today: datetime.date,
+    now: datetime.datetime,
+) -> ChannelResult:
+    """Cotiza un mensaje que llegó por un canal y descarta los que no son pedidos (PED-117).
+
+    Telegram hoy y WhatsApp después: la regla vive aquí y no en el adaptador (FR-005).
+    """
+    raise NotImplementedError
+
+
 async def _consult_ai(
     extractor: Agent[None, QuoteExtraction], prompt: str, timeout_seconds: float
 ) -> tuple[AiOutcome, QuoteExtraction, int]:
@@ -296,6 +338,12 @@ def quote_total(quote: Quote) -> int:
     Las líneas «Por revisar» no tienen precio y no suman (FR-010).
     """
     return sum(subtotal for line in quote.lines if (subtotal := line_subtotal(line)) is not None)
+
+
+def has_delivery_data(quote: Quote) -> bool:
+    """`True` si la cotización guardada tiene algún dato de entrega, aunque sea por revisar
+    (FR-007)."""
+    raise NotImplementedError
 
 
 def pending_count(quote: Quote) -> int:
