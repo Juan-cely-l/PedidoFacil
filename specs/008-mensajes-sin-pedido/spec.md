@@ -47,8 +47,10 @@ el cliente recibe la bienvenida y la lista de cotizaciones no cambia.
   consulta la IA; o no lo es, y la IA respondió bien y no encontró productos ni datos de entrega. En
   cualquier otro caso, incluida una falla de la IA, se guarda.
 - **FR-005**: La regla vive en el servicio y no en el código de Telegram, para que WhatsApp la
-  herede (ADR 0006).
-- **FR-006**: En la web nada cambia: si el dueño pega un mensaje a mano, siempre se guarda.
+  herede (ADR 0006). Quien llama al servicio DEBE indicar si el mensaje llegó por un canal o lo pegó
+  el dueño en la web, y la regla se aplica solo a los de un canal.
+- **FR-006**: En la web nada cambia: si el dueño pega un mensaje a mano, siempre se guarda, aunque
+  sea «hola». Una prueba lo comprueba.
 - **FR-007**: La cotización del escenario 5 DEBE avisarse al dueño; hoy no se le avisa cuando no
   hay líneas.
 

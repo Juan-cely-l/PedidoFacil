@@ -26,6 +26,11 @@ niveles gratuitos (principio IV). Cada foto se guarda ya reducida, con un máxim
 **Las fotos se guardan en PostgreSQL, en su propia tabla, separada de la de productos**, para que
 listar el catálogo no cargue las imágenes.
 
+Esa tabla lleva `business_id` obligatorio (principio VIII) y una llave foránea compuesta (producto y
+negocio), como las variantes, para que la base rechace la foto de un producto de otro negocio.
+Recibe la misma política de Row-Level Security que las demás tablas (PED-114). Mostrar una foto
+también exige conocer su negocio: una de otro negocio responde como inexistente.
+
 El navegador del cliente las conserva y no las vuelve a pedir; al cambiar una foto cambia su
 dirección, así nadie ve la anterior.
 

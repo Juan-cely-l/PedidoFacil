@@ -151,7 +151,11 @@ cambiar la página ni la lógica de la cotización.
 - **Enlace vencido o inventado**: la página explica que debe volver al chat y escribir para recibir
   uno nuevo. No revela si el enlace existió.
 - **El cliente reenvía su enlace**: quien lo abra ve solo el catálogo, nunca datos del cliente ni
-  sus cotizaciones. Si pide, el resumen llega al chat del cliente original.
+  sus cotizaciones. Si pide, el resumen llega al chat del cliente original. **Riesgo aceptado**:
+  esa persona podría crear pedidos falsos a nombre del cliente. Lo limitan el máximo de 5
+  cotizaciones por enlace (FR-012), el vencimiento a las 23 horas (FR-004), que el cliente ve cada
+  resumen en su chat y que nada se prepara sin la confirmación del dueño. No se pide confirmar en el
+  chat porque sumaría un paso a todos los pedidos.
 - **Falla el envío al chat**: la cotización queda guardada, el cliente ve el resumen en la página y
   el dueño recibe su aviso igual.
 - **Catálogo vacío**: el bot dice que todavía no hay productos y no envía el botón (excepción de
@@ -238,8 +242,10 @@ cambiar la página ni la lógica de la cotización.
 
 - **RD-1**: La página usa lo que ya usa la web (Jinja2, HTMX y Pico.css), sin frameworks de
   frontend (principio IV).
-- **RD-2**: Las únicas rutas públicas nuevas son el catálogo, su confirmación y las fotos. El resto
-  sigue exigiendo la sesión del dueño.
+- **RD-2**: Las únicas operaciones públicas nuevas son ver el catálogo, pedir la cotización y **ver**
+  una foto. Subir, cambiar o quitar fotos y administrar secciones exige la sesión del dueño. Como la
+  protección actual decide por ruta y no por método, la gestión de fotos va en rutas distintas de la
+  que las muestra, y una prueba comprueba que sin sesión se rechaza.
 - **RD-3**: El color de acción es guayaba, `#c4183c` (`#cf2c4e` en modo oscuro), elegido por Juan
   Esteban el 2026-12-23. Se usa solo en lo que se toca y en la sección activa; el resto queda
   neutro para que resalten las fotos. El texto blanco encima tiene un contraste de 5,9 (5,1 en modo
