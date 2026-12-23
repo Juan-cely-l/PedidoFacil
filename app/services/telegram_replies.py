@@ -7,7 +7,7 @@ from itertools import groupby
 
 from app.models.catalog import QuotableItem
 from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReason
-from app.services.quotes import line_subtotal, quote_total
+from app.services.quotes import has_delivery_data, line_subtotal, quote_total
 
 # Límite de caracteres de un mensaje de la Bot API.
 TELEGRAM_MAX_LENGTH = 4096
@@ -127,7 +127,9 @@ def _pending_line(line: QuoteLine, items: list[QuotableItem]) -> str:
 def owner_notice(quote: Quote, base_url: str, *, customer_username: str | None) -> str | None:
     """El aviso al dueño de toda cotización, con el motivo si hay algo que revisar (D7).
 
-    `None` solo para un mensaje sin pedido (cero líneas, escenario 9): no hay nada que confirmar.
+    Sin líneas pero con datos de entrega (PED-117, escenario 5), avisa con ese motivo. `None`
+    solo para cero líneas y sin datos de entrega (escenario 9 de la 005): no hay nada que
+    confirmar. Desde PED-117 el canal ya no guarda ese caso; se conserva como defensa.
 
     Lleva el @usuario del cliente para que el dueño le escriba desde su cuenta; si no tiene, lo
     dice. Es un mensaje privado al dueño: ese dato nunca va a los logs (principio VI).
@@ -136,7 +138,9 @@ def owner_notice(quote: Quote, base_url: str, *, customer_username: str | None) 
     if quote.ai_outcome != AiOutcome.OK:
         reason = ": la IA no pudo procesarla"
     elif not quote.lines:
-        return None
+        if not has_delivery_data(quote):
+            return None
+        reason = ": sin productos, solo datos de entrega"
     elif pending := sum(1 for line in quote.lines if line.status == LineStatus.POR_REVISAR):
         reason = f": {pending} línea(s) por revisar"
     else:
