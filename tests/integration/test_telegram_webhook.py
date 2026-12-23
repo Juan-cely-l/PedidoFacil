@@ -614,7 +614,12 @@ def test_escenario_1_un_saludo_recibe_la_bienvenida_sin_guardar_ni_avisar(
 def test_con_el_catalogo_vacio_un_saludo_recibe_que_no_hay_productos(
     telegram: TestClient, bot_api: BotApi, model: ScriptedModel
 ) -> None:
-    """Regresión: pasa con el código actual, porque el catálogo se revisa antes de la IA."""
+    """Regresión: pasa con el código actual, porque el catálogo se revisa antes de la IA.
+
+    Sensibilidad verificada por mutación el 2026-12-23: con `is_greeting` antes de `_prepare` en
+    `quote_channel_message`, falla con `AssertionError: assert ['¡Hola! Escr...e /catalogo.'] ==
+    ['Todavía no ...disponibles.']`.
+    """
     _post(telegram, "hola")
 
     assert _to(bot_api, CUSTOMER_CHAT) == [EMPTY_CATALOG_TEXT]
@@ -641,7 +646,12 @@ def test_escenario_2_un_mensaje_sin_pedido_recibe_la_guia_sin_guardar_ni_avisar(
 def test_escenario_3_un_saludo_con_pedido_se_cotiza_y_avisa(
     telegram: TestClient, bot_api: BotApi
 ) -> None:
-    """Regresión: pasa con el código actual."""
+    """Regresión: pasa con el código actual.
+
+    Sensibilidad verificada por mutación el 2026-12-23: con `_GREETING.match` en lugar de
+    `fullmatch` en `is_greeting`, falla con `AssertionError: assert 'Pan' in '¡Hola!
+    Escríbeme…'`.
+    """
     app = telegram.app
     assert isinstance(app, FastAPI)
     _seed(telegram)
@@ -664,7 +674,12 @@ def test_escenario_3_un_saludo_con_pedido_se_cotiza_y_avisa(
 def test_escenario_5_solo_datos_de_entrega_recibe_la_guia_se_guarda_y_avisa(
     telegram: TestClient, bot_api: BotApi
 ) -> None:
-    """Regresión: pasa con el código actual (el aviso llegó en el ciclo 3)."""
+    """Regresión: pasa con el código actual (el aviso llegó en el ciclo 3).
+
+    Sensibilidad verificada por mutación el 2026-12-23: sin `_found_delivery` en la decisión
+    (`and True`), falla con `ValueError: not enough values to unpack (expected 1, got 0)`, porque
+    no se guardó ninguna cotización.
+    """
     _seed(telegram)
     message = "para el sábado a las 3"
     _use(
@@ -690,7 +705,14 @@ def test_escenario_5_solo_datos_de_entrega_recibe_la_guia_se_guarda_y_avisa(
 def test_escenario_6_con_la_ia_caida_un_mensaje_con_pedido_se_guarda_y_avisa(
     telegram: TestClient, bot_api: BotApi
 ) -> None:
-    """Regresión: pasa con el código actual."""
+    """Regresión: pasa con el código actual. Sensibilidad verificada por mutación el 2026-12-23:
+
+    - descartando como «sin pedido» también con la IA caída (sin `answer.outcome is
+      AiOutcome.OK` en la decisión), falla con `AssertionError: assert ['No encontré...que
+      tenemos.'] == ['Recibimos t...lo revisará.']`;
+    - con `_GREETING.match` en lugar de `fullmatch`, falla con `AssertionError: assert ['¡Hola!
+      Escr...e /catalogo.'] == ['Recibimos t...lo revisará.']`.
+    """
     _seed(telegram)
     message = "hola, quiero pan"
     _use(telegram, failing_model(503))
@@ -711,7 +733,12 @@ def test_escenario_6_con_la_ia_caida_un_mensaje_con_pedido_se_guarda_y_avisa(
 def test_un_mensaje_descartado_no_deja_en_los_logs_el_texto_ni_el_usuario(
     telegram: TestClient, bot_api: BotApi, app_log: pytest.LogCaptureFixture, message: str
 ) -> None:
-    """Regresión: pasa con el código actual."""
+    """Regresión: pasa con el código actual.
+
+    Sensibilidad verificada por mutación el 2026-12-23: con `logger.info("Mensaje recibido: %s
+    de %s", text, username)` en `_Reply._quote`, fallan los dos casos con `AssertionError: assert
+    'Hola, buenas tardes!' not in 'INFO     pe...'` (y su par del mensaje sin pedido).
+    """
     app_log.set_level(logging.DEBUG)
     _seed(telegram)
     _use(telegram, _model())
