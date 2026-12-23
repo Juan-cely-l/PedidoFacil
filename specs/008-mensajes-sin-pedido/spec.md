@@ -35,12 +35,15 @@ el cliente recibe la bienvenida y la lista de cotizaciones no cambia.
 | 5 | Solo datos de entrega: «para el sábado a las 3» | Responde bien | Sí | La guía para pedir | Sí |
 | 6 | Cualquiera que no sea solo un saludo | Falla o tarda | Sí | «Recibimos tu mensaje; el dueño lo revisará.» | Sí |
 
+Con el catálogo vacío, todo mensaje, también un saludo, recibe «Todavía no hay productos
+disponibles.» sin guardar nada ni avisar, como hoy.
+
 ## Requisitos
 
 - **FR-001**: Un mensaje es «solo un saludo» cuando, sin mayúsculas, tildes, signos ni emojis,
   queda formado únicamente por frases de una lista corta: hola, holi, buenas, buenos días, buenas
   tardes, buenas noches, buen día, qué tal, cómo estás, cómo están. Con cualquier otra palabra se
-  trata como un mensaje normal.
+  trata como un mensaje normal, igual que un mensaje que queda vacío, como «👋» solo.
 - **FR-002**: Un saludo NO DEBE consultar la IA, guardar nada ni avisar al dueño.
 - **FR-003**: Un mensaje que no se guarda NO DEBE consumir número de cotización.
 - **FR-004**: Un mensaje se descarta solo en dos casos: es solo un saludo (FR-001), y entonces no se
@@ -51,8 +54,14 @@ el cliente recibe la bienvenida y la lista de cotizaciones no cambia.
   el dueño en la web, y la regla se aplica solo a los de un canal.
 - **FR-006**: En la web nada cambia: si el dueño pega un mensaje a mano, siempre se guarda, aunque
   sea «hola». Una prueba lo comprueba.
-- **FR-007**: La cotización del escenario 5 DEBE avisarse al dueño; hoy no se le avisa cuando no
-  hay líneas.
+- **FR-007**: Un mensaje trae «datos de entrega» si la IA encontró fecha, hora, modalidad o
+  dirección, aunque el valor no se haya podido interpretar y quede por revisar. Si no trae
+  productos (escenario 5), la cotización se guarda sin líneas y DEBE avisarse al dueño con el motivo
+  «sin productos, solo datos de entrega»; hoy no se le avisa.
+- **FR-008**: El servicio DEBE devolver un resultado explícito con uno de tres casos: cotización
+  guardada, solo saludo o mensaje sin pedido. Los dos últimos no son errores y no llevan cotización.
+  El canal elige el texto según el caso, sin volver a analizar el mensaje. La forma concreta en el
+  código se decide en `plan.md`.
 
 ## Criterios de éxito
 
