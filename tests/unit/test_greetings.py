@@ -32,7 +32,12 @@ def test_cada_frase_es_un_saludo_con_mayuscula_inicial_y_sin_tildes(phrase: str)
 
 
 def test_ninguna_frase_de_la_lista_depende_de_la_enie() -> None:
-    # normalize_key conserva la ñ: si una frase la llevara, «ñ» y «n» no serían lo mismo.
+    """normalize_key conserva la ñ: si una frase la llevara, «ñ» y «n» no serían lo mismo.
+
+    Revisa la lista, no la función: no tiene rojo natural. Sensibilidad verificada por mutación
+    el 2026-12-23: con la frase «señor» agregada a `GREETING_PHRASES`, falla con
+    `assert not True` (`where True = any(...)`).
+    """
     assert not any("ñ" in phrase for phrase in GREETING_PHRASES)
 
 
@@ -92,6 +97,14 @@ def test_varias_frases_de_saludo_juntas_son_un_saludo(text: str) -> None:
     ],
 )
 def test_un_mensaje_con_otra_palabra_o_que_queda_vacio_no_es_saludo(text: str) -> None:
+    """Pasaría contra `return False`. Sensibilidad verificada por mutación el 2026-12-23:
+
+    - con `_GREETING.match` en lugar de `fullmatch`, fallan «hola, quiero 2 panes», «hola 2»,
+      «holaaa», «buenas tardes quiero pan» y «buenas tardes, estan abiertos hoy?» con
+      `AssertionError: assert not True`;
+    - con `return not words or ...` (un texto vacío como saludo), fallan «👋», «!!» y «» con
+      `AssertionError: assert not True`.
+    """
     assert not is_greeting(text)
 
 
@@ -104,4 +117,9 @@ def test_un_mensaje_con_otra_palabra_o_que_queda_vacio_no_es_saludo(text: str) -
     ids=[caso.id for caso in MENSAJES if caso.esperado],
 )
 def test_ningun_mensaje_con_pedido_del_banco_es_saludo(texto: str) -> None:
+    """Pasaría contra `return False`. Sensibilidad verificada por mutación el 2026-12-23: con
+    `_GREETING.match` en lugar de `fullmatch`, fallan R01, R02, R03, R04, R08, R10, A01, A02, A05
+    y A07 con `AssertionError: assert not True` (por ejemplo, `where True = is_greeting('buenas
+    tardes quisiera encargar dos tortas…')`).
+    """
     assert not is_greeting(texto)
