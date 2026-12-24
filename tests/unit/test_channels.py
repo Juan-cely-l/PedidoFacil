@@ -38,6 +38,10 @@ def test_send_message_con_teclado_lo_envia_en_reply_markup() -> None:
 
 
 def test_send_message_sin_teclado_no_envia_reply_markup() -> None:
+    """Pasa sin código nuevo. Sensibilidad verificada por mutación el 2026-12-24: enviando
+    siempre `reply_markup`, falla con `AssertionError: assert [{'chat_id': ...arkup': None}] ==
+    [{'chat_id': ...ext': 'hola'}]`.
+    """
     sent: list[dict[str, Any]] = []
 
     asyncio.run(_bot(sent).send_message(555, "hola"))
@@ -46,6 +50,10 @@ def test_send_message_sin_teclado_no_envia_reply_markup() -> None:
 
 
 def test_el_texto_del_boton_es_ver_catalogo() -> None:
+    """Pasa sin código nuevo. Sensibilidad verificada por mutación el 2026-12-24: con
+    `CATALOG_BUTTON_TEXT = "Catálogo"`, falla con `AssertionError: assert 'Catálogo' == 'Ver
+    catálogo'`.
+    """
     assert CATALOG_BUTTON_TEXT == "Ver catálogo"
 
 
