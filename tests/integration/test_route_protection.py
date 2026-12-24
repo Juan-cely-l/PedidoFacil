@@ -137,7 +137,9 @@ def test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico(production_app: 
     """PED-118, ciclo A8 (j), RD-2: lo que va bajo `/pedir/` es público, así que la gestión nunca
     puede quedar debajo. Las únicas rutas bajo un prefijo público son las del catálogo.
 
-    Regresión: pasa con el código actual; se verifica por mutación.
+    Regresión: pasaba desde A7a. Sensibilidad verificada por mutación el 2026-12-24: con
+    `"/productos"` en `PUBLIC_PREFIXES`, falla con `AssertionError: assert {'/pedir/{tok...uct_id}',
+    ...} == {'/pedir/{tok...oken}/pedido'}`.
     """
     under_prefix = {
         path for _, path in _api_routes(production_app) if path.startswith(PUBLIC_PREFIXES)

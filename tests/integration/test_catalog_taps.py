@@ -165,7 +165,13 @@ def test_fr022_dos_productos_se_piden_en_5_toques(  # noqa: PLR0913, PLR0917  (f
     products: tuple[str, str],
     htmx: bool,
 ) -> None:
-    """Regresión (FR-022): la cuenta se verifica por mutación después del verde."""
+    """Regresión (FR-022): pasaba desde A7b. Sensibilidad verificada por mutación el 2026-12-24:
+
+    - con «Ver pedido» llevando al catálogo y no al resumen (`href="/pedir/{{ token }}"` en
+      `_bar.html`), fallan los cuatro casos con `KeyError: 'form'`;
+    - sin la cabecera `HX-Push-Url` en la respuesta de HTMX, fallan los dos casos con HTMX con
+      `KeyError: 'hx-push-url'`.
+    """
     browser = Browser(client, htmx=htmx)
     first, second = products[0], extra[products[1]]
 
@@ -225,7 +231,9 @@ def test_fr007_cada_pagina_tiene_viewport(
     page_app: FastAPI,
     ref: ReferenceCatalog,
 ) -> None:
-    """Regresión: pasa desde A7a; se verifica por mutación."""
+    """Regresión: pasaba desde A7a. Sensibilidad verificada por mutación el 2026-12-24: sin el
+    `meta viewport` en `layout.html`, falla con `ValueError: not enough values to unpack`.
+    """
     for response in _pages(client, page_app, ref):
         (viewport,) = _dom(response.text).all(
             lambda n: n.tag == "meta" and n.attrs.get("name") == "viewport"
@@ -238,7 +246,10 @@ def test_fr007_cada_agregar_tiene_el_nombre_del_producto(
     page_app: FastAPI,
     ref: ReferenceCatalog,
 ) -> None:
-    """Regresión: pasa desde A7a; se verifica por mutación."""
+    """Regresión: pasaba desde A7a. Sensibilidad verificada por mutación el 2026-12-24: con
+    `aria-label="Agregar"` sin el producto en `_card.html`, falla con `AssertionError: assert
+    ['Agregar', '...r', 'Agregar'] == ['Agregar Caf...año: Mediana']`.
+    """
     page = _dom(client.get(f"/pedir/{_issue(page_app)}").text)
 
     names = [b.name() for b in page.buttons() if b.text() == "Agregar"]
@@ -264,7 +275,10 @@ def test_rd4_cada_mensaje_tiene_role_alert_icono_y_texto(
     page_app: FastAPI,
     ref: ReferenceCatalog,
 ) -> None:
-    """Regresión de RD-4: pasa desde A7b; se verifica por mutación."""
+    """Regresión de RD-4: pasaba desde A7b. Sensibilidad verificada por mutación el 2026-12-24:
+    sin el ícono del aviso en `summary.html`, falla con «el mensaje no se distingue solo por el
+    color: lleva un ícono».
+    """
     token = _issue(page_app)
     cafe = str(ref.cafe_id)
     form = _fields(

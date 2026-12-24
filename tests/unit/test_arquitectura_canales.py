@@ -68,7 +68,10 @@ def test_un_adaptador_de_canal_no_decide_la_regla_ni_reanaliza_el_mensaje(adapte
     - con `from app.services.greetings import is_greeting` y `if is_greeting(text) or ...` en
       `_Reply.answer`, falla con `AssertionError: assert {'is_greeting'} == set()`;
     - con `quotes.quote_message(` en lugar de `quotes.quote_channel_message(`, falla con
-      `AssertionError: assert {'quote_message'} == set()`.
+      `AssertionError: assert {'quote_message'} == set()`;
+    - PED-118, A8: con `from app.services.catalog import effective_price` en
+      `app/routers/catalog_page.py`, falla con `AssertionError: assert {'effective_price'} ==
+      set()`.
     """
     tree = ast.parse((ROOT / adapter).read_text(encoding="utf-8"), filename=adapter)
 
@@ -106,7 +109,9 @@ def test_el_pedido_del_catalogo_no_importa_nada_que_consulte_la_ia(path: str) ->
 def test_ningun_adaptador_de_canal_lee_los_repositorios(adapter: str) -> None:
     """PED-118, ciclo A8 (k), research R3: los adaptadores pasan por los servicios.
 
-    Regresión: pasa con el código actual; se verifica por mutación.
+    Regresión: pasaba desde A6. Sensibilidad verificada por mutación el 2026-12-24: con `from
+    app.repositories import quotes` en `app/services/channels.py`, falla con `AssertionError:
+    assert ['app.reposit...ories.quotes'] == []`.
     """
     tree = ast.parse((ROOT / adapter).read_text(encoding="utf-8"), filename=adapter)
 

@@ -229,7 +229,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A8: toques, accesibilidad, protección de rutas, arquitectura y logs de acceso (FR-007, FR-022, FR-023, RD-2, R3, R12)
 
-- [ ] T029 [US1] **← siguiente.** Rojo:
+- [x] T029 [US1] Rojo:
   - `tests/integration/test_catalog_taps.py`: (a) un ayudante con `html.parser` que toca por el texto visible cuenta 5 toques desde «Ver catálogo» para dos productos sin presentaciones y (b) para dos con presentaciones, y la cotización queda guardada (FR-022). El recorrido se hace dos veces: siguiendo `hx-get` con la cabecera `HX-Request` y la dirección de `hx-push-url`, y sin HTMX; los dos cuentan 5; (c) el recorrido tiene solo dos pantallas, catálogo y resumen, más la de confirmación, y cada una tiene un solo botón principal abajo que dice con palabras lo que hace (FR-023).
   - FR-007 (estructura): (d) `meta viewport`; (e) cada «Agregar» tiene nombre accesible con el producto; (f) la barra con `aria-live`; (g) los mensajes con `role="alert"` e ícono; (h) el CSS de toque mínimo de 44 px.
   - `tests/integration/test_route_protection.py`: (i) **(regresión)** cada ruta no pública de `app.routes`, en cada método que declara, responde 303 a `/login` sin sesión; (j) ninguna ruta de gestión empieza con un prefijo público.
@@ -241,13 +241,14 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   Fallo esperado: lo que falte de la estructura y `NotImplementedError` en el filtro. (i) y (k) pueden pasar desde el principio.
 
   Agregado por el autor el 2026-12-24: (l) se prueba con los loggers reales `uvicorn.access` y `uvicorn.error`, con un registro de la forma del de uvicorn; tampoco va la llave de `/listo/{order_key}`, ni en el mensaje ni en la traza de un error. RD-4 (ícono y texto en cada mensaje) y los 44 px tienen su propia prueba. (c) exige también un botón principal en la confirmación. Los toques se cuentan por nombre accesible (el texto visible «Agregar» se repite en cada tarjeta), y con HTMX se sigue `hx-get` y `HX-Push-Url`. `make_page_app` (en `test_catalog_page.py`) arma la app de prueba para los dos archivos.
-- [ ] T030 [US1] ⛔ ALTO del rojo A8. Commit.
-- [ ] T031 [US1] Verde, con el filtro instalado en `_configure_logging`. Commit.
-- [ ] T032 [US1] Mutación:
+- [x] T030 [US1] ⛔ ALTO del rojo A8. Commit.
+- [x] T031 [US1] Verde, con el filtro instalado en `_configure_logging`. Commit.
+- [x] T032 [US1] Mutación:
   - para (i): quitar `require_owner` de una ruta de gestión o agregar `"/productos"` a los prefijos;
   - para (k): importar `effective_price` en `catalog_page.py`.
 
   Evidencia y commit.
+  - **Hecho**: a54ca5a rojo (13 fallan), cf34197 verde, y la evidencia de 8 mutaciones (FR-022 sin el resumen y sin `HX-Push-Url`, viewport, el nombre de «Agregar», el ícono de RD-4, `/productos` como prefijo público, `effective_price` en la página y un repositorio en los canales).
 
 ### Cierre de la parte A
 
