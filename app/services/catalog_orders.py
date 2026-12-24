@@ -172,6 +172,22 @@ def parse_selection(values: list[str]) -> CatalogSelection:
     return CatalogSelection(tuple(items.values()))
 
 
+def is_well_formed(values: list[str]) -> bool:
+    """La selección que vuelve del resumen se entiende entera: «7x2» o «7:3x1», cantidades de 1 a
+    999, sin repetidos y hasta 30 ítems.
+
+    El resumen la arma el servidor, así que algo malformado es manipulación: el pedido se rechaza
+    en lugar de ignorar en silencio lo que no se entiende (FR-025).
+    """
+    keys: set[str] = set()
+    for value in values:
+        match = _SELECTED.fullmatch(value)
+        if match is None or match["key"] in keys or not 1 <= int(match["quantity"]) <= MAX_QUANTITY:
+            return False
+        keys.add(match["key"])
+    return len(keys) <= MAX_ITEMS
+
+
 def price_selection(
     session: Session, selection: CatalogSelection, *, business_id: int
 ) -> PricedSelection:
@@ -478,6 +494,7 @@ __all__ = [
     "PricedSelection",
     "SelectedItem",
     "find_placed_quote",
+    "is_well_formed",
     "parse_selection",
     "place_catalog_order",
     "price_selection",

@@ -12,6 +12,7 @@ y el aviso al dueño salen después del commit, en segundo plano, para no espera
 
 import datetime
 import logging
+import re
 import secrets
 from typing import Annotated, assert_never
 from urllib.parse import urlencode
@@ -19,12 +20,13 @@ from urllib.parse import urlencode
 import httpx2
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Header, Query, Request, status
 from fastapi.responses import RedirectResponse, Response
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from app.config import Settings, get_app_settings
 from app.db import get_session
 from app.models.catalog_link import CatalogLink
-from app.models.quote import DeliveryInput
+from app.models.quote import ADDRESS_MAX_LENGTH, DeliveryInput
 from app.services.catalog_links import resolve_link
 from app.services.catalog_orders import (
     AlreadyPlaced,
@@ -39,6 +41,7 @@ from app.services.catalog_orders import (
     apply_operation,
     catalog_view,
     find_placed_quote,
+    is_well_formed,
     parse_selection,
     place_catalog_order,
     price_selection,
@@ -55,9 +58,20 @@ SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 
 CHANNEL_LABELS = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
-_TOKEN_BYTES = 32  # el order_key: tan difícil de adivinar como el enlace (research R5)
 # Cada mensaje dice qué pasó y qué hacer (FR-025).
 CHANNEL_UNAVAILABLE_TEXT = "Este canal todavía no está disponible. Vuelve al chat y escríbenos."
+UNREADABLE_TEXT = (
+    "No pudimos leer tu pedido. Toca «Seguir eligiendo» para revisarlo y vuelve a pedir."
+)
+DELIVERY_PROBLEMS = {
+    "date_invalid": "la fecha no es válida",
+    "mode_invalid": "elige domicilio o «Lo recojo»",
+    "address_too_long": f"la dirección puede tener hasta {ADDRESS_MAX_LENGTH} caracteres",
+}
+_AMOUNT = re.compile(r"[0-9]{1,12}")
+# research R5: secrets.token_urlsafe(16), que cabe en quote.order_key VARCHAR(32).
+_ORDER_KEY_BYTES = 16
+_ORDER_KEY = re.compile(r"[A-Za-z0-9_-]{22}")
 EMPTY_TEXT = "Tu pedido está vacío. Toca «Seguir eligiendo» para agregar productos."
 LIMIT_TEXT = (
     "Ya pediste 5 cotizaciones con este enlace. Vuelve al chat y escríbenos para recibir uno nuevo."
@@ -171,7 +185,7 @@ def _summary(  # noqa: PLR0913  (todo por nombre)
             "token": token,
             "priced": priced,
             "values": values,
-            "order_key": secrets.token_urlsafe(_TOKEN_BYTES),
+            "order_key": secrets.token_urlsafe(_ORDER_KEY_BYTES),
             "catalog_url": f"/pedir/{token}" + (f"?{query}" if query else ""),
             "alert": alert,
             "delivery": delivery or DeliveryInput(),
@@ -201,14 +215,14 @@ def order_summary(
 
 
 @router.post("/pedir/{token}/pedido")
-def place_order(  # noqa: PLR0913, PLR0917  (dependencias y campos del formulario)
+def place_order(  # noqa: PLR0911, PLR0913, PLR0917  (formulario; una salida por resultado)
     request: Request,
     token: str,
     session: SessionDep,
     settings: SettingsDep,
     background: BackgroundTasks,
     s: Annotated[list[str] | None, Form()] = None,
-    seen_total: Annotated[int, Form()] = 0,
+    seen_total: Annotated[str, Form()] = "",
     order_key: Annotated[str, Form()] = "",
     delivery_mode: Annotated[str, Form()] = "",
     delivery_address: Annotated[str, Form()] = "",
@@ -220,14 +234,35 @@ def place_order(  # noqa: PLR0913, PLR0917  (dependencias y campos del formulari
         return _invalid(request)
     if (unavailable := _channel_unavailable(request, link)) is not None:
         return unavailable
-    selection = parse_selection(s or [])
-    delivery = DeliveryInput(mode=delivery_mode, address=delivery_address, date=delivery_date)
+    values = s or []
+    selection = parse_selection(values)
+    typed = DeliveryInput.model_construct(
+        mode=delivery_mode, address=delivery_address, date=delivery_date, time=""
+    )
+    delivery = _read_delivery(delivery_mode, delivery_address, delivery_date)
+    well_formed = (
+        is_well_formed(values)
+        and _AMOUNT.fullmatch(seen_total) is not None
+        and _ORDER_KEY.fullmatch(order_key) is not None
+    )
+    if not well_formed or isinstance(delivery, str):
+        # Lo malformado no se guarda, no se envía y no se registra (FR-025, principio VI).
+        priced = price_selection(session, selection, business_id=link.business_id)
+        alert = delivery if well_formed and isinstance(delivery, str) else UNREADABLE_TEXT
+        return _summary(
+            request,
+            token,
+            priced,
+            alert=alert,
+            delivery=typed,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
     result = place_catalog_order(
         session,
         link,
         selection,
         business_id=link.business_id,
-        seen_total=seen_total,
+        seen_total=int(seen_total),
         order_key=order_key,
         delivery=delivery,
         now=_now(),
@@ -275,6 +310,17 @@ def place_order(  # noqa: PLR0913, PLR0917  (dependencias y campos del formulari
     # No se guardó nada: el resumen otra vez, con los precios vigentes y listo para pedir.
     priced = price_selection(session, selection, business_id=link.business_id)
     return _summary(request, token, priced, alert=alert, delivery=delivery, status_code=code)
+
+
+def _read_delivery(mode: str, address: str, date: str) -> DeliveryInput | str:
+    """La entrega validada, o el aviso que dice qué corregir (FR-024, FR-025)."""
+    try:
+        return DeliveryInput(mode=mode, address=address, date=date)
+    except ValidationError as error:
+        problems = [
+            DELIVERY_PROBLEMS.get(str(e["type"]), "revisa los datos") for e in error.errors()
+        ]
+        return f"Revisa la entrega: {'; '.join(problems)}. Corrige y toca «Pedir cotización»."
 
 
 async def _deliver(  # noqa: PLR0913, PLR0917  (lo que se envía, ya calculado)

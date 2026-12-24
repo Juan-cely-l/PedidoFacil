@@ -1,6 +1,7 @@
 """Errores de la base de datos que llegan al borde de la app (FR-018, research R11)."""
 
 import logging
+import re
 
 from fastapi import Request, status
 from fastapi.responses import HTMLResponse
@@ -9,6 +10,8 @@ from sqlalchemy.exc import StatementError
 from app.templating import templates
 
 logger = logging.getLogger("pedidofacil.db")
+# El token del enlace del catálogo es una credencial: nunca va al log (PED-118, research R12).
+_CATALOG_TOKEN = re.compile(r"^/pedir/[^/]+")
 
 
 async def handle_database_error(request: Request, exc: Exception) -> HTMLResponse:
@@ -24,7 +27,7 @@ async def handle_database_error(request: Request, exc: Exception) -> HTMLRespons
         type(exc).__name__,
         _qualified_name(driver_error) if driver_error is not None else "ninguno",
         request.method,
-        request.url.path,  # sin la consulta de la URL
+        _CATALOG_TOKEN.sub("/pedir/***", request.url.path),  # sin la consulta ni el token
     )
     return templates.TemplateResponse(
         request, "errors/database.html", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
