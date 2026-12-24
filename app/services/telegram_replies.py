@@ -14,7 +14,11 @@ TELEGRAM_MAX_LENGTH = 4096
 
 EMPTY_CATALOG_TEXT = "Todavía no hay productos disponibles."
 TOO_LONG_TEXT = "Tu mensaje es demasiado largo; envíamelo más corto, por favor."
-REVIEW_TEXT = "Recibimos tu mensaje; el dueño lo revisará."
+# Con la IA caída el catálogo sigue funcionando (SC-003): el canal adjunta el botón (PED-118, R10).
+REVIEW_TEXT = (
+    "Recibimos tu mensaje; el dueño lo revisará. Si quieres una cotización exacta ya mismo, "
+    "toca «Ver catálogo» y elige tus productos."
+)
 # Cierto desde PED-101 (26/11): el dueño recibe aviso de toda cotización, con el @usuario.
 DONE_TEXT = "El negocio ya recibió tu cotización y te escribirá para confirmarla."
 SEPARATOR = "—" * 16

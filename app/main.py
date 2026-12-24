@@ -23,6 +23,7 @@ from app.security import (
     redirect_to_login,
     require_owner,
 )
+from app.services.channels import ChannelSender, TelegramSender
 from app.services.identity import GoogleIdentityProvider
 from app.services.quote_ai import build_quote_agent
 from app.services.seed_catalog import run_seed
@@ -114,6 +115,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.telegram_enabled and settings.telegram_bot_token is not None
         else None
     )
+    # Canales que envían al cliente (PED-118, research R3). En producción, solo Telegram.
+    senders: dict[str, ChannelSender] = {}
+    if application.state.telegram_bot is not None:
+        senders["telegram"] = TelegramSender(application.state.telegram_bot)
+    application.state.channel_senders = senders
     # Sesión del dueño en una cookie firmada con SECRET_KEY (research.md R5). Starlette la marca
     # siempre HttpOnly; Secure solo en producción, donde la app se sirve por https.
     application.add_middleware(
