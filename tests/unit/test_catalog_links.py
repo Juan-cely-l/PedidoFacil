@@ -8,7 +8,7 @@ import re
 import pytest
 from sqlmodel import Session, select
 
-from app.models.catalog_link import CatalogLink, Channel
+from app.models.catalog_link import CHAT_REF_MAX_LENGTH, CatalogLink, Channel
 from app.services import catalog_links
 from tests.doubles import add_business
 
@@ -187,3 +187,17 @@ def test_ningun_log_lleva_el_token_el_hash_el_chat_ni_el_usuario(
     secrets = (token, hashlib.sha256(token.encode()).hexdigest(), "CHAT-CENTINELA")
     for secret in (*secrets, "usuario_centinela"):
         assert secret not in app_log.text
+
+
+def test_el_id_de_chat_mas_largo_de_telegram_cabe_en_chat_ref() -> None:
+    """PED-118, ciclo A7c: el id de chat de Telegram «has at most 52 significant bits, so a signed
+    64-bit integer or double-precision float type is safe» (https://core.telegram.org/bots/api,
+    Chat.id, consultado el 2026-12-24). Con el signo de los grupos, el más largo cabe en chat_ref.
+
+    El @usuario no tiene un largo máximo en la Bot API ni en https://telegram.org/faq (consultados
+    el 2026-12-24); la prueba de PostgreSQL del recorrido usa el máximo de la columna (64).
+    """
+    longest = str(-(2**52 - 1))
+
+    assert len(longest) == 17
+    assert len(longest) <= CHAT_REF_MAX_LENGTH

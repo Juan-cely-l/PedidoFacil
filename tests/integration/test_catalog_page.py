@@ -12,10 +12,11 @@ responde la tarjeta y la barra, y la dirección canónica va en `HX-Push-Url`.
 
 import datetime
 import logging
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -24,12 +25,21 @@ import time_machine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
 from app.config import Settings
+from app.dependencies import get_quote_extractor
 from app.models.catalog import Product, ProductInput
 from app.models.catalog_link import CatalogLink, Channel
-from app.models.quote import AiOutcome, DeliveryInput, LineStatus, Quote, QuoteOrigin
+from app.models.quote import (
+    ORDER_KEY_MAX_LENGTH,
+    AiOutcome,
+    DeliveryInput,
+    LineStatus,
+    Quote,
+    QuoteOrigin,
+)
 from app.services import catalog
 from app.services.catalog_links import LINK_LIFETIME, issue_link, resolve_link
 from app.services.catalog_orders import CatalogQuoteSaved, parse_selection, place_catalog_order
@@ -167,13 +177,14 @@ def _issue(
     business_id: int = 1,
     channel: Channel = Channel.TELEGRAM,
     username: str | None = None,
+    chat_ref: str = CUSTOMER_CHAT,
 ) -> str:
     with Session(application.state.engine) as session:
         return issue_link(
             session,
             business_id=business_id,
             channel=channel,
-            chat_ref=CUSTOMER_CHAT,
+            chat_ref=chat_ref,
             customer_username=username,
             now=NOW,
         )
@@ -580,6 +591,9 @@ def test_htmx_se_carga_desde_el_cdn_con_integridad(public: TestClient, token: st
 # resumen de /listo y el del chat salen de la misma función, con el total de quote_total (SC-004).
 
 USERNAME = "ana_cliente"
+# research R5: secrets.token_urlsafe(16), 22 caracteres URL-safe.
+ORDER_KEY_FORMAT = re.compile(r"[A-Za-z0-9_-]{22}")
+FAKE_ORDER_KEY = "k" * 22
 CHANNEL_UNAVAILABLE_TEXT = "Este canal todavía no está disponible. Vuelve al chat y escríbenos."
 DELIVERY_FIELDS = {"delivery_mode", "delivery_address", "delivery_date"}
 
@@ -679,7 +693,10 @@ def test_escenario_5_el_resumen_trae_lineas_total_entrega_opcional_y_pedir(
     assert fields["s"] == [f"{mediana}x2", f"{cafe}x1"]
     assert fields["seen_total"] == ["93500"]
     (order_key,) = fields["order_key"]
-    assert len(order_key) >= 43
+    # research R5: token_urlsafe(16), que cabe en quote.order_key VARCHAR(32). Corrige el rojo de
+    # A7b, que exigía 43 caracteres: en PostgreSQL esa llave no se podía guardar.
+    assert ORDER_KEY_FORMAT.fullmatch(order_key)
+    assert len(order_key) <= ORDER_KEY_MAX_LENGTH
     # FR-002 y FR-024: ningún dato del cliente; la entrega es lo único que se puede escribir.
     names = {n.attrs.get("name") for n in form.all(lambda n: n.tag in {"input", "select"})}
     assert names <= {"s", "seen_total", "order_key"} | DELIVERY_FIELDS
@@ -912,7 +929,7 @@ def test_escenario_8_el_detalle_dice_que_llego_por_el_catalogo_sin_aviso_de_la_i
             parse_selection([f"{ref.cafe_id}x1"]),
             business_id=1,
             seen_total=3500,
-            order_key="k" * 43,
+            order_key=FAKE_ORDER_KEY,
             delivery=DeliveryInput(),
             now=NOW,
         )
@@ -991,7 +1008,7 @@ def test_un_producto_que_ya_no_esta_se_nombra_se_quita_y_el_resto_se_conserva(
 def test_pedir_sin_seleccion_responde_422_y_no_guarda(
     public: TestClient, page_app: FastAPI, order_token: str
 ) -> None:
-    response = _place(public, order_token, {"seen_total": ["0"], "order_key": ["k" * 43]})
+    response = _place(public, order_token, {"seen_total": ["0"], "order_key": [FAKE_ORDER_KEY]})
 
     assert response.status_code == 422
     assert page_has_alert(response)
@@ -1111,14 +1128,14 @@ def test_un_enlace_de_un_canal_sin_sender_responde_503_en_todas_las_rutas(
 ) -> None:
     token = _issue(page_app, channel=Channel.WHATSAPP)  # en la app solo está "telegram"
     cafe = _key(ref.cafe_id)
-    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": ["k" * 43]}
+    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": [FAKE_ORDER_KEY]}
 
     responses = [
         public.get(f"/pedir/{token}", params={"s": [f"{cafe}x1"]}, follow_redirects=False),
         public.get(f"/pedir/{token}", params={"op": f"mas:{cafe}"}, follow_redirects=False),
         _summary(public, token, f"{cafe}x1"),
         _place(public, token, form),
-        public.get(f"/pedir/{token}/listo/{'k' * 43}", follow_redirects=False),
+        public.get(f"/pedir/{token}/listo/{FAKE_ORDER_KEY}", follow_redirects=False),
     ]
 
     for response in responses:
@@ -1189,7 +1206,7 @@ def test_tras_409_o_422_un_toque_en_pedir_guarda_con_los_precios_vigentes(  # no
     assert again["seen_total"] == [str(expected_total)]
     assert again["order_key"] != form["order_key"]
     (new_key,) = again["order_key"]
-    assert len(new_key) >= 43
+    assert ORDER_KEY_FORMAT.fullmatch(new_key)
 
     placed = _place(public, order_token, again)  # un solo toque
 
@@ -1257,7 +1274,7 @@ def test_el_resumen_y_pedir_con_un_enlace_que_no_sirve_responden_el_mismo_404(
     """
     cafe = _key(ref.cafe_id)
     token = {"vencido": order_token, "inventado": "A" * 43, "mal_formado": "x"}[case]
-    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": ["k" * 43]}
+    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": [FAKE_ORDER_KEY]}
 
     with time_machine.travel(NOW + LINK_LIFETIME, tick=False):
         responses = [_summary(public, token, f"{cafe}x1"), _place(public, token, form)]
@@ -1289,3 +1306,227 @@ def test_sin_chat_del_duenio_el_cliente_recibe_su_resumen_y_no_se_avisa_a_nadie_
     assert _place(public, order_token, form).status_code == 303
 
     assert [m.chat_ref for m in recorder.sent] == [CUSTOMER_CHAT]
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo A7c: el recorrido de punta a punta (SC-003, SC-004, SC-005, FR-002), el enlace reenviado,
+# los logs y las entradas malformadas (FR-025)
+
+
+def _journey(client: TestClient, token: str, *keys: str) -> Response:
+    """El recorrido del cliente, siguiendo lo que muestra cada página: «Agregar» en cada ítem,
+    «Ver pedido» y «Pedir cotización». Devuelve la confirmación."""
+    selection: list[str] = []
+    for key in keys:
+        tapped = _tap(client, token, f"mas:{key}", *selection)
+        assert tapped.status_code == 303
+        selection, _ = _canonical(tapped.headers["location"], token)
+    href = _main_action(_page(client, token, *selection)).attrs["href"] or ""
+    summary = client.get(href, follow_redirects=False)
+    assert summary.status_code == 200
+    placed = _place(client, token, _fields(_order_form(_dom(summary.text))))
+    assert placed.status_code == 303
+    done = client.get(placed.headers["location"], follow_redirects=False)
+    assert done.status_code == 200
+    return done
+
+
+def _two_items(ref: ReferenceCatalog) -> tuple[str, str]:
+    return _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+
+
+def test_sc003_y_fr002_el_recorrido_completo_sin_ia_sin_sesion_y_sin_datos_de_contacto(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    """Regresión (SC-003, FR-002): pasa con el código de A7b; se verifica por mutación."""
+    page_app.state.quote_extractor = None
+    page_app.dependency_overrides[get_quote_extractor] = lambda: None  # la IA desactivada
+
+    done = _journey(public, order_token, *_two_items(ref))
+
+    assert "Tu cotización" in _dom(done.text).text()
+    (quote,) = _quotes(page_app)
+    assert quote.ai_outcome == AiOutcome.NOT_USED
+    assert len(_to_customer(recorder)) == 1
+    assert len(_to_owner(recorder)) == 1
+    assert public.cookies == {}  # sin sesión ni registro: ninguna cookie en todo el recorrido
+
+
+def test_sc004_el_total_que_recibe_el_cliente_es_el_que_ve_el_duenio(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    """Regresión (SC-004): pasa con el código de A7b; se verifica por mutación."""
+    _journey(public, order_token, *_two_items(ref))
+    (quote,) = _quotes(page_app)
+    total = pesos(quote_total(quote))
+
+    with TestClient(page_app) as owner:
+        log_in(owner)
+        detail = owner.get(f"/cotizaciones/{quote.number}")
+
+    (summary,) = _to_customer(recorder)
+    assert f"Total: {total}" in summary.text
+    assert total in _dom(detail.text).text()
+    assert total == "$ 48.500"  # 45.000 + 3.500
+
+
+def test_sc005_el_recorrido_con_otro_canal_llega_a_ese_canal_y_no_a_telegram(
+    public: TestClient, page_app: FastAPI, ref: ReferenceCatalog, recorder: RecordingSender
+) -> None:
+    """Regresión (SC-005, historia 4, escenario 1): el canal de prueba se inyecta desde tests/ con
+    el nombre del canal real; la página y el servicio no cambian. Se verifica por mutación."""
+    whatsapp = RecordingSender()
+    page_app.state.channel_senders = {"telegram": recorder, "whatsapp": whatsapp}
+    token = _issue(page_app, channel=Channel.WHATSAPP)
+
+    _journey(public, token, *_two_items(ref))
+
+    (quote,) = _quotes(page_app)
+    assert whatsapp.sent == [SentToChannel(CUSTOMER_CHAT, catalog_summary_text(quote))]
+    assert _to_customer(recorder) == []  # Telegram no recibe nada para el cliente
+    (notice,) = _to_owner(recorder)  # el dueño, por su Telegram, como siempre
+    assert f"Cotización n.º {quote.number} por WhatsApp" in notice.text
+    assert "El cliente no tiene usuario de WhatsApp." in notice.text
+
+
+FORWARDED_CHAT = "987654321"
+
+
+def test_un_enlace_reenviado_no_muestra_el_chat_el_usuario_ni_cotizaciones(
+    public: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    """Regresión (caso límite «el cliente reenvía su enlace»): quien lo abre ve solo el catálogo,
+    y el resumen llega al chat original. Se verifica por mutación."""
+    original = RecordingSender()
+    page_app.state.channel_senders = {"telegram": original}
+    token = _issue(page_app, username=USERNAME, chat_ref=FORWARDED_CHAT)
+    mediana, cafe = _two_items(ref)
+    _journey(public, token, mediana)  # la cotización del dueño del enlace
+    (first,) = _quotes(page_app)
+
+    done = _journey(public, token, cafe)  # otra persona, con el mismo enlace
+
+    pages = [
+        _open(public, token).text,
+        _summary(public, token, f"{cafe}x1").text,
+        done.text,
+    ]
+    for html in pages:
+        for private in (FORWARDED_CHAT, USERNAME, f"n.º {first.number}", first.order_key or "-"):
+            assert private not in html
+    assert "Tamaño: Mediana" not in _dom(done.text).text()  # no ve la cotización anterior
+    assert [m.chat_ref for m in original.sent if m.chat_ref != str(OWNER_CHAT)] == [
+        FORWARDED_CHAT,
+        FORWARDED_CHAT,
+    ]
+
+
+def test_los_logs_del_recorrido_no_llevan_token_chat_usuario_ni_el_pedido(
+    public: TestClient,
+    page_app: FastAPI,
+    ref: ReferenceCatalog,
+    app_log: pytest.LogCaptureFixture,
+) -> None:
+    """Regresión (principio VI, research R12): pasa con el código de A7b; se verifica por
+    mutación."""
+    app_log.set_level(logging.DEBUG)
+    token = _issue(page_app, username=USERNAME, chat_ref=FORWARDED_CHAT)
+
+    done = _journey(public, token, *_two_items(ref))
+
+    assert done.status_code == 200
+    assert app_log.records  # el recorrido sí registró algo: solo conteos y el canal
+    (quote,) = _quotes(page_app)
+    for secret in (
+        token,
+        FORWARDED_CHAT,
+        USERNAME,
+        "Torta de chocolate",
+        "Café",
+        quote.order_key or "-",
+    ):
+        assert secret not in app_log.text
+
+
+# FR-025: una entrada malformada nunca da 500; responde 422 con qué hacer, sin guardar ni enviar
+
+
+MALFORMED: dict[str, dict[str, list[str]] | None] = {
+    "fecha_invalida": {"delivery_mode": ["recoger"], "delivery_date": ["CENTINELA-FECHA"]},
+    "modalidad_desconocida": {"delivery_mode": ["CENTINELA-MODO"]},
+    "direccion_larga": {
+        "delivery_mode": ["domicilio"],
+        "delivery_address": ["CENTINELA-" + "x" * 200],
+    },
+    "seen_total_no_numerico": {"seen_total": ["CENTINELA-TOTAL"]},
+    "seen_total_negativo": {"seen_total": ["-3500"]},
+    "order_key_ausente": None,  # se quita el campo
+    "order_key_mal_formado": {"order_key": ["CENTINELA!llave"]},
+    "s_solo_basura": {"s": ["CENTINELA-S"]},
+    "s_con_basura": {"s": ["{cafe}x1", "CENTINELA-S"]},
+}
+WHAT_TO_DO = ("«Pedir cotización»", "«Seguir eligiendo»", "Vuelve al chat")
+
+
+@pytest.mark.parametrize("case", list(MALFORMED))
+def test_una_entrada_malformada_responde_422_con_que_hacer_sin_guardar_ni_enviar(  # noqa: PLR0913, PLR0917  (fixtures y casos)
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+    app_log: pytest.LogCaptureFixture,
+    case: str,
+) -> None:
+    app_log.set_level(logging.DEBUG)
+    cafe = _key(ref.cafe_id)
+    form = _form_for(public, order_token, f"{cafe}x1")
+    change = MALFORMED[case]
+    if change is None:
+        del form["order_key"]
+    else:
+        form |= {name: [v.format(cafe=cafe) for v in values] for name, values in change.items()}
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("text/html")  # una página, no JSON
+    (alert,) = _dom(response.text).all(lambda n: n.attrs.get("role") == "alert")
+    assert any(instruction in alert.text() for instruction in WHAT_TO_DO)  # FR-025
+    assert _quotes(page_app) == []
+    assert recorder.sent == []
+    sent = [v for values in (change or {}).values() for v in values if "CENTINELA" in v]
+    for value in sent:
+        assert value.format(cafe=cafe) not in app_log.text
+
+
+def test_un_error_de_la_base_en_el_catalogo_no_deja_el_token_en_el_log(
+    public: TestClient,
+    order_token: str,
+    ref: ReferenceCatalog,
+    app_log: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Principio VI y research R12. Hallado en la prueba de PostgreSQL del recorrido: el manejador
+    de errores de la base registraba `ruta=POST /pedir/<token>/pedido`."""
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+
+    def database_down(*_: object, **__: object) -> NoReturn:
+        raise OperationalError("SELECT 1", {}, Exception("conexión perdida"))
+
+    monkeypatch.setattr("app.routers.catalog_page.place_catalog_order", database_down)
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 500
+    (record,) = [r for r in app_log.records if r.name == "pedidofacil.db"]
+    assert "ruta=POST /pedir/" in record.getMessage()  # la ruta sigue sirviendo para diagnosticar
+    assert order_token not in app_log.text
