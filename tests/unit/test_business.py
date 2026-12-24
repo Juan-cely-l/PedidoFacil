@@ -133,6 +133,13 @@ def test_solo_el_puente_conoce_el_negocio_1() -> None:
     el negocio sale del enlace, que lo guardó al emitirse. Es la otra entrada que la
     especificación 007 le pide a DA-1 de la especificación 006.
 
+    La ampliación se verificó por mutación el 2026-12-24: una función en
+    `app/routers/catalog_page.py` que llama a `catalog_view(…, business_id=2)` sin recibir
+    `business_id`, sin el puente y sin `resolve_link` → falla con «app/routers/catalog_page.py:87:
+    _mutacion_t025b llama a ['catalog_view'] sin recibir business_id ni usar el puente». Sin la
+    ampliación, el verde de A7a fallaba igual con `catalog_page` (`apply_operation` y
+    `catalog_view`).
+
     Además, el negocio 1 no puede aparecer como literal en `app/` fuera del puente (la migración
     vive en `migrations/`), y `BusinessIdDep` tiene que construirse con el puente.
 
