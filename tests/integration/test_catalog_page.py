@@ -11,26 +11,45 @@ responde la tarjeta y la barra, y la dirección canónica va en `HX-Push-Url`.
 """
 
 import datetime
+import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import httpx2
 import pytest
 import time_machine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.config import Settings
 from app.models.catalog import Product, ProductInput
-from app.models.catalog_link import Channel
+from app.models.catalog_link import CatalogLink, Channel
+from app.models.quote import AiOutcome, DeliveryInput, LineStatus, Quote, QuoteOrigin
 from app.services import catalog
-from app.services.catalog_links import LINK_LIFETIME, issue_link
-from tests.doubles import ReferenceCatalog, add_business, create_test_schema, seed_reference_catalog
+from app.services.catalog_links import LINK_LIFETIME, issue_link, resolve_link
+from app.services.catalog_orders import CatalogQuoteSaved, parse_selection, place_catalog_order
+from app.services.identity import get_identity_provider
+from app.services.quotes import quote_total
+from app.services.telegram_replies import catalog_summary_text, owner_notice, pesos
+from tests.doubles import (
+    FakeIdentityProvider,
+    RecordingSender,
+    ReferenceCatalog,
+    SentToChannel,
+    add_business,
+    create_test_schema,
+    log_in,
+    seed_reference_catalog,
+)
 
 NOW = datetime.datetime(2026, 12, 24, 15, 0, tzinfo=datetime.UTC)
+CUSTOMER_CHAT = "555"
+OWNER_CHAT = 999
 INVALID_LINK_TEXT = "Este enlace ya no sirve. Vuelve al chat y escríbenos para recibir uno nuevo."
 LIMIT_TEXT = "Ya elegiste 30 productos distintos, el máximo de una cotización."
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source"}
@@ -114,11 +133,18 @@ def _dom(html: str) -> Node:
 
 
 @pytest.fixture
-def page_app(test_settings: Settings) -> FastAPI:
+def page_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -> FastAPI:
+    """La app con el canal de prueba como Telegram (research R3) y el chat del dueño.
+
+    El proveedor de identidad simulado deja entrar al dueño para ver el detalle (escenario 8).
+    """
     from app.main import create_app  # noqa: PLC0415  (app.main crea la app al importarse)
 
-    application = create_app(test_settings)
+    settings = test_settings.model_copy(update={"owner_telegram_chat_id": OWNER_CHAT})
+    application = create_app(settings)
     create_test_schema(application.state.engine)
+    application.state.channel_senders = {"telegram": RecordingSender()}
+    application.dependency_overrides[get_identity_provider] = lambda: identity_provider
     return application
 
 
@@ -135,14 +161,20 @@ def ref(page_app: FastAPI) -> ReferenceCatalog:
         return seed_reference_catalog(session)
 
 
-def _issue(application: FastAPI, *, business_id: int = 1) -> str:
+def _issue(
+    application: FastAPI,
+    *,
+    business_id: int = 1,
+    channel: Channel = Channel.TELEGRAM,
+    username: str | None = None,
+) -> str:
     with Session(application.state.engine) as session:
         return issue_link(
             session,
             business_id=business_id,
-            channel=Channel.TELEGRAM,
-            chat_ref="555",
-            customer_username=None,
+            channel=channel,
+            chat_ref=CUSTOMER_CHAT,
+            customer_username=username,
             now=NOW,
         )
 
@@ -536,3 +568,661 @@ def test_htmx_se_carga_desde_el_cdn_con_integridad(public: TestClient, token: st
     assert (script.attrs.get("integrity") or "").startswith("sha384-")
     assert script.attrs.get("crossorigin") == "anonymous"
     assert page.all(lambda n: n.tag == "script" and not n.attrs.get("src")) == []  # sin JS propio
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo A7b: resumen y pedido (escenarios 5 a 8, FR-011, FR-012, FR-024, casos límite)
+#
+# Decisiones del autor del 2026-12-24: «Pedir cotización» es un POST; el envío del resumen al
+# chat y el aviso al dueño ocurren después del commit, en BackgroundTasks, como el webhook; si el
+# envío falla, la cotización ya está guardada y el log lleva solo el tipo de error. Después del
+# POST, 303 a /pedir/{token}/listo/{order_key} (post-redirect-get): recargar no repite nada. El
+# resumen de /listo y el del chat salen de la misma función, con el total de quote_total (SC-004).
+
+USERNAME = "ana_cliente"
+CHANNEL_UNAVAILABLE_TEXT = "Este canal todavía no está disponible. Vuelve al chat y escríbenos."
+DELIVERY_FIELDS = {"delivery_mode", "delivery_address", "delivery_date"}
+
+
+@pytest.fixture
+def recorder(page_app: FastAPI) -> RecordingSender:
+    sender = page_app.state.channel_senders["telegram"]
+    assert isinstance(sender, RecordingSender)
+    return sender
+
+
+@pytest.fixture
+def order_token(page_app: FastAPI, ref: ReferenceCatalog) -> str:
+    return _issue(page_app, username=USERNAME)
+
+
+def _summary(client: TestClient, token: str, *selected: str) -> Response:
+    return client.get(
+        f"/pedir/{token}/pedido", params={"s": list(selected)}, follow_redirects=False
+    )
+
+
+def _order_form(page: Node) -> Node:
+    def is_post(node: Node) -> bool:
+        return node.tag == "form" and (node.attrs.get("method") or "").lower() == "post"
+
+    (form,) = page.all(is_post)
+    return form
+
+
+def _fields(form: Node) -> dict[str, list[str]]:
+    """Lo que enviaría el formulario tal como está: los campos con valor, sin elegir entrega."""
+    fields: dict[str, list[str]] = {}
+    for node in form.all(lambda n: n.tag == "input" and n.attrs.get("name") is not None):
+        if node.attrs.get("type") in {"radio", "checkbox"}:
+            continue
+        name = node.attrs["name"] or ""
+        fields.setdefault(name, []).append(node.attrs.get("value") or "")
+    return fields
+
+
+def _form_for(client: TestClient, token: str, *selected: str) -> dict[str, list[str]]:
+    response = _summary(client, token, *selected)
+    assert response.status_code == 200
+    return _fields(_order_form(_dom(response.text)))
+
+
+def _place(client: TestClient, token: str, form: dict[str, list[str]]) -> Response:
+    return client.post(f"/pedir/{token}/pedido", data=form, follow_redirects=False)
+
+
+def _quotes(application: FastAPI) -> list[Quote]:
+    with Session(application.state.engine) as session:
+        quotes = list(session.exec(select(Quote).order_by(col(Quote.id))).all())
+        for quote in quotes:
+            _ = quote.lines  # cargadas antes de cerrar la sesión
+        return quotes
+
+
+def _link_count(application: FastAPI) -> int:
+    with Session(application.state.engine) as session:
+        (link,) = session.exec(select(CatalogLink)).all()
+        return link.quote_count
+
+
+def _to_customer(recorder: RecordingSender) -> list[SentToChannel]:
+    return [m for m in recorder.sent if m.chat_ref == CUSTOMER_CHAT]
+
+
+def _to_owner(recorder: RecordingSender) -> list[SentToChannel]:
+    return [m for m in recorder.sent if m.chat_ref == str(OWNER_CHAT)]
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+# Escenario 5 y FR-024: el resumen, la entrega opcional y «Pedir cotización»
+
+
+def test_escenario_5_el_resumen_trae_lineas_total_entrega_opcional_y_pedir(
+    public: TestClient, order_token: str, ref: ReferenceCatalog
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+
+    response = _summary(public, order_token, f"{mediana}x2", f"{cafe}x1")
+
+    assert response.status_code == 200
+    page = _dom(response.text)
+    text = page.text()
+    assert "Torta de chocolate — Tamaño: Mediana" in text
+    assert "$ 90.000" in text  # 2 x 45.000
+    assert "$ 93.500" in text  # el total del catálogo vigente
+    form = _order_form(page)
+    assert form.attrs.get("action") == f"/pedir/{order_token}/pedido"
+    fields = _fields(form)
+    assert fields["s"] == [f"{mediana}x2", f"{cafe}x1"]
+    assert fields["seen_total"] == ["93500"]
+    (order_key,) = fields["order_key"]
+    assert len(order_key) >= 43
+    # FR-002 y FR-024: ningún dato del cliente; la entrega es lo único que se puede escribir.
+    names = {n.attrs.get("name") for n in form.all(lambda n: n.tag in {"input", "select"})}
+    assert names <= {"s", "seen_total", "order_key"} | DELIVERY_FIELDS
+    modes = {
+        n.attrs.get("value")
+        for n in form.all(lambda n: n.attrs.get("name") == "delivery_mode")
+        if n.attrs.get("type") == "radio"
+    }
+    assert modes == {"domicilio", "recoger"}
+    # La dirección y el día están dentro del bloque que aparece al elegir cómo recibirlo.
+    block = page.by_id("entrega-datos")
+    inside = {n.attrs.get("name") for n in block.all(lambda n: n.tag == "input")}
+    assert inside == {"delivery_address", "delivery_date"}
+    # Sin JavaScript: el bloque se muestra con CSS `:has()` al elegir una modalidad (research R4).
+    assert ":has(" in response.text
+    assert "#entrega-datos" in response.text
+    # FR-023: un único botón principal, abajo, que dice lo que hace.
+    action = _main_action(page)
+    assert action.tag == "button"
+    assert action.attrs.get("type") == "submit"
+    assert action.attrs.get("form") == form.attrs.get("id")
+    assert action.text() == "Pedir cotización"
+
+
+def test_cada_resumen_mostrado_tiene_su_propio_order_key(
+    public: TestClient, order_token: str, ref: ReferenceCatalog
+) -> None:
+    cafe = _key(ref.cafe_id)
+
+    first = _form_for(public, order_token, f"{cafe}x1")["order_key"]
+    second = _form_for(public, order_token, f"{cafe}x1")["order_key"]
+
+    assert first != second
+
+
+# Escenarios 9 y 10: «Seguir eligiendo» conserva la selección; sin selección no hay resumen
+
+
+def test_escenario_9_seguir_eligiendo_vuelve_al_catalogo_con_la_seleccion(
+    public: TestClient, order_token: str, ref: ReferenceCatalog
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+
+    page = _dom(_summary(public, order_token, f"{mediana}x2", f"{cafe}x1").text)
+
+    (back,) = page.all(lambda n: n.tag == "a" and n.text() == "Seguir eligiendo")
+    selection, _ = _canonical(back.attrs.get("href") or "", order_token)
+    assert selection == [f"{mediana}x2", f"{cafe}x1"]
+
+
+def test_escenario_10_el_resumen_sin_seleccion_vuelve_al_catalogo(
+    public: TestClient, order_token: str
+) -> None:
+    response = _summary(public, order_token)
+
+    assert response.status_code == 303
+    assert _canonical(response.headers["location"], order_token) == ([], "")
+
+
+# Escenarios 6 y 7, FR-002 y SC-002: pedir guarda sin otra confirmación y lo cuenta en el chat
+
+
+def test_escenarios_6_y_7_pedir_guarda_redirige_y_envia_el_resumen_y_el_aviso(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+    form = _form_for(public, order_token, f"{mediana}x2", f"{cafe}x1")
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 303
+    (order_key,) = form["order_key"]
+    assert response.headers["location"] == f"/pedir/{order_token}/listo/{order_key}"
+    (quote,) = _quotes(page_app)
+    assert (quote.origin, quote.ai_outcome) == (QuoteOrigin.CATALOGO, AiOutcome.NOT_USED)
+    assert quote.order_key == order_key
+    assert [(line.label, line.quantity, line.unit_price) for line in quote.lines] == [
+        ("Torta de chocolate — Tamaño: Mediana", 2, 45000),
+        ("Café", 1, 3500),
+    ]
+    assert {line.status for line in quote.lines} == {LineStatus.LISTA}  # SC-002
+    assert quote.delivery_mode is None  # FR-024: sin datos de entrega también se pide
+    assert _link_count(page_app) == 1
+    (summary,) = _to_customer(recorder)
+    assert summary == SentToChannel(CUSTOMER_CHAT, catalog_summary_text(quote))
+    (notice,) = _to_owner(recorder)
+    expected = owner_notice(
+        quote, "http://testserver", customer_username=USERNAME, channel_label="Telegram"
+    )
+    assert notice == SentToChannel(str(OWNER_CHAT), expected or "")
+    assert "la IA no pudo" not in notice.text
+
+
+def test_pedir_con_entrega_la_guarda(
+    public: TestClient, page_app: FastAPI, order_token: str, ref: ReferenceCatalog
+) -> None:
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+    form |= {
+        "delivery_mode": ["domicilio"],
+        "delivery_address": ["Calle 10 # 5-20"],
+        "delivery_date": ["2026-12-26"],
+    }
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 303
+    (quote,) = _quotes(page_app)
+    assert quote.delivery_mode == "domicilio"
+    assert quote.delivery_address == "Calle 10 # 5-20"
+    assert quote.delivery_date == datetime.date(2026, 12, 26)
+
+
+def test_la_confirmacion_muestra_el_mismo_resumen_que_llego_al_chat(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+    response = _place(
+        public, order_token, _form_for(public, order_token, f"{mediana}x2", f"{cafe}x1")
+    )
+
+    done = public.get(response.headers["location"], follow_redirects=False)
+
+    assert done.status_code == 200
+    (quote,) = _quotes(page_app)
+    (summary,) = _to_customer(recorder)
+    assert _flat(summary.text) in _dom(done.text).text()  # la misma función para los dos
+    assert f"Total: {pesos(quote_total(quote))}" in summary.text  # SC-004
+    assert pesos(quote_total(quote)) == "$ 93.500"
+
+
+def test_recargar_la_confirmacion_no_repite_el_pedido_ni_el_envio(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    response = _place(public, order_token, _form_for(public, order_token, f"{_key(ref.cafe_id)}x1"))
+
+    for _ in range(3):
+        assert public.get(response.headers["location"]).status_code == 200
+
+    assert len(_quotes(page_app)) == 1
+    assert len(_to_customer(recorder)) == 1
+    assert len(_to_owner(recorder)) == 1
+    assert _link_count(page_app) == 1
+
+
+class _ResponseOrder:
+    """ASGI: anota cuándo terminó de enviarse cada respuesta, para ordenarla con los envíos."""
+
+    def __init__(self, app: FastAPI, events: list[str]) -> None:
+        self.app, self.events = app, events
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def tracking(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                self.events.append(f"respuesta {scope['method']} {scope['path']}")
+
+        await self.app(scope, receive, tracking if scope["type"] == "http" else send)
+
+
+class _OrderedSender(RecordingSender):
+    """Anota cada envío y cuántas cotizaciones había ya confirmadas en la base en ese momento."""
+
+    def __init__(self, application: FastAPI, events: list[str]) -> None:
+        super().__init__()
+        self.application, self.events = application, events
+
+    async def send_text(self, chat_ref: str, text: str) -> None:
+        self.events.append(f"envío {chat_ref} con {len(_quotes(self.application))} guardada(s)")
+        await super().send_text(chat_ref, text)
+
+
+def test_el_resumen_y_el_aviso_salen_despues_del_commit_y_de_la_respuesta(
+    page_app: FastAPI, order_token: str, ref: ReferenceCatalog
+) -> None:
+    events: list[str] = []
+    page_app.state.channel_senders = {"telegram": _OrderedSender(page_app, events)}
+    with TestClient(_ResponseOrder(page_app, events)) as client, time_machine.travel(NOW):
+        form = _form_for(client, order_token, f"{_key(ref.cafe_id)}x1")
+        events.clear()
+
+        response = _place(client, order_token, form)
+
+    assert response.status_code == 303
+    assert events == [
+        f"respuesta POST /pedir/{order_token}/pedido",
+        f"envío {CUSTOMER_CHAT} con 1 guardada(s)",
+        f"envío {OWNER_CHAT} con 1 guardada(s)",
+    ]
+
+
+# Escenario 8: el dueño ve que llegó por el catálogo y no el aviso de la IA
+
+
+def test_escenario_8_el_detalle_dice_que_llego_por_el_catalogo_sin_aviso_de_la_ia(
+    page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    with Session(page_app.state.engine) as session:
+        token = issue_link(
+            session,
+            business_id=1,
+            channel=Channel.TELEGRAM,
+            chat_ref=CUSTOMER_CHAT,
+            customer_username=None,
+            now=NOW,
+        )
+        link = resolve_link(session, token, now=NOW)
+        assert link is not None
+        result = place_catalog_order(
+            session,
+            link,
+            parse_selection([f"{ref.cafe_id}x1"]),
+            business_id=1,
+            seen_total=3500,
+            order_key="k" * 43,
+            delivery=DeliveryInput(),
+            now=NOW,
+        )
+        assert isinstance(result, CatalogQuoteSaved)
+        number = result.quote.number
+
+    with TestClient(page_app) as owner:
+        log_in(owner)
+        response = owner.get(f"/cotizaciones/{number}")
+
+    assert response.status_code == 200
+    assert "Llegó por el catálogo" in _dom(response.text).text()
+    assert "La IA" not in response.text
+
+
+# Casos límite: precio que cambia, producto que deja de estar, doble envío, sexto pedido
+
+
+def test_si_el_precio_cambio_responde_409_con_el_total_nuevo_y_no_guarda(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x2")  # vio $ 7.000
+    with Session(page_app.state.engine) as session:
+        product = session.get(Product, ref.cafe_id)
+        assert product is not None
+        product.price = 4000
+        session.add(product)
+        session.commit()
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 409
+    page = _dom(response.text)
+    (alert,) = page.all(lambda n: n.attrs.get("role") == "alert")
+    assert "$ 8.000" in alert.text()
+    assert "Pedir cotización" in alert.text()  # dice qué hacer (FR-025)
+    assert _quotes(page_app) == []
+    assert recorder.sent == []
+    again = _fields(_order_form(page))
+    assert again["seen_total"] == ["8000"]
+    # Al confirmar el total nuevo, se guarda.
+    assert _place(public, order_token, again).status_code == 303
+    (quote,) = _quotes(page_app)
+    assert quote_total(quote) == 8000
+
+
+def test_un_producto_que_ya_no_esta_se_nombra_se_quita_y_el_resto_se_conserva(
+    public: TestClient, page_app: FastAPI, order_token: str, ref: ReferenceCatalog
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+    form = _form_for(public, order_token, f"{mediana}x1", f"{cafe}x2")
+    with Session(page_app.state.engine) as session:
+        product = session.get(Product, ref.cafe_id)
+        assert product is not None
+        product.is_active = False
+        session.add(product)
+        session.commit()
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 422
+    page = _dom(response.text)
+    (alert,) = page.all(lambda n: n.attrs.get("role") == "alert")
+    assert "Café" in alert.text()
+    assert _quotes(page_app) == []
+    again = _fields(_order_form(page))
+    assert again["s"] == [f"{mediana}x1"]
+    assert again["seen_total"] == ["45000"]
+    assert _place(public, order_token, again).status_code == 303
+
+
+def test_pedir_sin_seleccion_responde_422_y_no_guarda(
+    public: TestClient, page_app: FastAPI, order_token: str
+) -> None:
+    response = _place(public, order_token, {"seen_total": ["0"], "order_key": ["k" * 43]})
+
+    assert response.status_code == 422
+    assert page_has_alert(response)
+    assert _quotes(page_app) == []
+
+
+def page_has_alert(response: Response) -> bool:
+    return bool(_dom(response.text).all(lambda n: n.attrs.get("role") == "alert"))
+
+
+def test_el_doble_envio_del_mismo_formulario_guarda_una_sola_cotizacion(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+) -> None:
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+
+    first, second = _place(public, order_token, form), _place(public, order_token, form)
+
+    assert (first.status_code, second.status_code) == (303, 303)
+    assert first.headers["location"] == second.headers["location"]
+    assert len(_quotes(page_app)) == 1
+    assert len(_to_customer(recorder)) == 1
+    assert _link_count(page_app) == 1
+
+
+def test_el_sexto_pedido_con_el_mismo_enlace_responde_429_y_dice_que_hacer(
+    public: TestClient, page_app: FastAPI, order_token: str, ref: ReferenceCatalog
+) -> None:
+    cafe = _key(ref.cafe_id)
+    for _ in range(5):
+        assert (
+            _place(public, order_token, _form_for(public, order_token, f"{cafe}x1")).status_code
+            == 303
+        )
+
+    response = _place(public, order_token, _form_for(public, order_token, f"{cafe}x1"))
+
+    assert response.status_code == 429
+    (alert,) = _dom(response.text).all(lambda n: n.attrs.get("role") == "alert")
+    assert "Vuelve al chat" in alert.text()
+    assert len(_quotes(page_app)) == 5
+
+
+# Caso límite: falla el envío al chat
+
+
+class _FailingCustomerSender(RecordingSender):
+    """El chat del cliente no recibe (Telegram caído); el del dueño sí."""
+
+    async def send_text(self, chat_ref: str, text: str) -> None:
+        if chat_ref == CUSTOMER_CHAT:
+            raise httpx2.ConnectError("sin conexión")
+        await super().send_text(chat_ref, text)
+
+
+def test_si_falla_el_envio_al_chat_la_cotizacion_queda_y_el_log_lleva_solo_el_tipo(
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    app_log: pytest.LogCaptureFixture,
+) -> None:
+    app_log.set_level(logging.DEBUG)
+    sender = _FailingCustomerSender()
+    page_app.state.channel_senders = {"telegram": sender}
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == 303
+    (quote,) = _quotes(page_app)
+    done = public.get(response.headers["location"])
+    assert done.status_code == 200
+    assert _flat(catalog_summary_text(quote)) in _dom(done.text).text()
+    assert len(_to_owner(sender)) == 1  # el dueño recibe su aviso igual
+    (record,) = [r for r in app_log.records if r.levelno >= logging.WARNING]
+    assert "ConnectError" in record.getMessage()
+    assert record.exc_info is None
+    for secret in (order_token, CUSTOMER_CHAT, USERNAME, "Café", "sin conexión"):
+        assert secret not in app_log.text
+
+
+# (v) La confirmación: solo con un order_key de este enlace y mientras el enlace viva
+
+
+def test_la_confirmacion_responde_404_con_un_order_key_ajeno_o_inventado_y_al_vencer(
+    public: TestClient, page_app: FastAPI, order_token: str, ref: ReferenceCatalog
+) -> None:
+    cafe = _key(ref.cafe_id)
+    other_token = _issue(page_app)
+    own = _place(public, order_token, _form_for(public, order_token, f"{cafe}x1"))
+    other = _place(public, other_token, _form_for(public, other_token, f"{cafe}x1"))
+    other_key = other.headers["location"].rsplit("/", 1)[1]
+
+    for url in (
+        f"/pedir/{order_token}/listo/{other_key}",
+        f"/pedir/{order_token}/listo/{'z' * 43}",
+    ):
+        response = public.get(url)
+        assert response.status_code == 404
+        assert INVALID_LINK_TEXT in _dom(response.text).text()
+    assert public.get(own.headers["location"]).status_code == 200
+    with time_machine.travel(NOW + LINK_LIFETIME, tick=False):
+        expired = public.get(own.headers["location"])
+    assert expired.status_code == 404
+    assert INVALID_LINK_TEXT in _dom(expired.text).text()
+
+
+# (x) Un canal sin sender registrado: 503 en todas las rutas, sin guardar nada
+
+
+def test_un_enlace_de_un_canal_sin_sender_responde_503_en_todas_las_rutas(
+    public: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    token = _issue(page_app, channel=Channel.WHATSAPP)  # en la app solo está "telegram"
+    cafe = _key(ref.cafe_id)
+    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": ["k" * 43]}
+
+    responses = [
+        public.get(f"/pedir/{token}", params={"s": [f"{cafe}x1"]}, follow_redirects=False),
+        public.get(f"/pedir/{token}", params={"op": f"mas:{cafe}"}, follow_redirects=False),
+        _summary(public, token, f"{cafe}x1"),
+        _place(public, token, form),
+        public.get(f"/pedir/{token}/listo/{'k' * 43}", follow_redirects=False),
+    ]
+
+    for response in responses:
+        assert response.status_code == 503
+        assert CHANNEL_UNAVAILABLE_TEXT in _dom(response.text).text()
+    assert _quotes(page_app) == []
+
+
+# Tras un 409 o un 422, un solo toque en «Pedir cotización» basta (decisión del autor, 2026-12-24)
+
+
+def _change_price_of_cafe(application: FastAPI, ref: ReferenceCatalog) -> None:
+    with Session(application.state.engine) as session:
+        product = session.get(Product, ref.cafe_id)
+        assert product is not None
+        product.price = 4000
+        session.add(product)
+        session.commit()
+
+
+def _deactivate_cafe(application: FastAPI, ref: ReferenceCatalog) -> None:
+    with Session(application.state.engine) as session:
+        product = session.get(Product, ref.cafe_id)
+        assert product is not None
+        product.is_active = False
+        session.add(product)
+        session.commit()
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "expected_lines"),
+    [
+        pytest.param(
+            "precio",
+            409,
+            [("Torta de chocolate — Tamaño: Mediana", 1, 45000), ("Café", 2, 4000)],
+            id="precio_cambiado",
+        ),
+        pytest.param(
+            "no_disponible",
+            422,
+            [("Torta de chocolate — Tamaño: Mediana", 1, 45000)],
+            id="producto_no_disponible",
+        ),
+    ],
+)
+def test_tras_409_o_422_un_toque_en_pedir_guarda_con_los_precios_vigentes(  # noqa: PLR0913, PLR0917  (fixtures y casos)
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    case: str,
+    status: int,
+    expected_lines: list[tuple[str, int, int]],
+) -> None:
+    mediana, cafe = _key(ref.torta_id, ref.mediana_id), _key(ref.cafe_id)
+    form = _form_for(public, order_token, f"{mediana}x1", f"{cafe}x2")
+    {"precio": _change_price_of_cafe, "no_disponible": _deactivate_cafe}[case](page_app, ref)
+
+    response = _place(public, order_token, form)
+
+    assert response.status_code == status
+    page = _dom(response.text)
+    action = _main_action(page)
+    assert action.text() == "Pedir cotización"  # el resumen, listo para confirmar
+    again = _fields(_order_form(page))
+    expected_total = sum(quantity * price for _, quantity, price in expected_lines)
+    assert again["seen_total"] == [str(expected_total)]
+    assert again["order_key"] != form["order_key"]
+    (new_key,) = again["order_key"]
+    assert len(new_key) >= 43
+
+    placed = _place(public, order_token, again)  # un solo toque
+
+    assert placed.status_code == 303
+    assert placed.headers["location"] == f"/pedir/{order_token}/listo/{new_key}"
+    (quote,) = _quotes(page_app)
+    assert [(line.label, line.quantity, line.unit_price) for line in quote.lines] == expected_lines
+    assert quote_total(quote) == expected_total
+
+
+# FR-024: una fecha de entrega pasada queda por confirmar, como la regla de la IA
+
+
+# 22:00 del 24 en Colombia y ya 25 en UTC: «hoy» es el día de Colombia.
+COLOMBIA_NIGHT = datetime.datetime(2026, 12, 25, 3, 0, tzinfo=datetime.UTC)
+
+
+@pytest.mark.parametrize(
+    ("date", "needs_review"),
+    [
+        pytest.param("2026-12-23", True, id="ayer"),
+        pytest.param("2026-12-24", False, id="hoy_en_colombia"),
+        pytest.param("2026-12-25", False, id="maniana"),
+    ],
+)
+def test_una_fecha_de_entrega_anterior_a_hoy_en_colombia_queda_por_confirmar(  # noqa: PLR0913, PLR0917  (fixtures y casos)
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    date: str,
+    needs_review: bool,
+) -> None:
+    with time_machine.travel(COLOMBIA_NIGHT, tick=False):
+        form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+        form |= {"delivery_mode": ["recoger"], "delivery_date": [date]}
+
+        response = _place(public, order_token, form)
+
+    assert response.status_code == 303
+    (quote,) = _quotes(page_app)
+    assert quote.delivery_date == datetime.date.fromisoformat(date)
+    assert quote.delivery_date_needs_review is needs_review

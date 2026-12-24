@@ -82,3 +82,21 @@ def catalog_page(  # noqa: PLR0913, PLR0917  (dependencias de FastAPI)
         {**_context(token, view), "products": products},
         headers={"HX-Push-Url": url},
     )
+
+
+@router.get("/pedir/{token}/pedido")
+def order_summary(token: str) -> Response:
+    """El resumen con la entrega opcional y «Pedir cotización» (escenario 5)."""
+    raise NotImplementedError
+
+
+@router.post("/pedir/{token}/pedido")
+def place_order(token: str) -> Response:
+    """Guarda la cotización y redirige a la confirmación (escenarios 6 y 7)."""
+    raise NotImplementedError
+
+
+@router.get("/pedir/{token}/listo/{order_key}")
+def order_done(token: str, order_key: str) -> Response:
+    """La confirmación: el mismo resumen que llegó al chat (SC-004)."""
+    raise NotImplementedError
