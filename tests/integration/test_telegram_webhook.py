@@ -6,6 +6,7 @@ llama a Telegram ni a Gemini (constitución, principio II).
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 
 import httpx2
@@ -41,6 +42,8 @@ from tests.doubles import (
 SECRET = "secreto-de-prueba"  # noqa: S105  (valor falso de prueba)
 TOKEN = "123456:token-de-prueba"  # noqa: S105  (valor falso de prueba)
 CUSTOMER_CHAT = 555
+# Un comando de Telegram: una barra seguida de una palabra (FR-001 de PED-118).
+COMMAND = re.compile(r"/\w+")
 OWNER_CHAT = 999
 
 
@@ -232,7 +235,9 @@ def test_start_y_los_comandos_desconocidos_responden_el_saludo(
 
     (message,) = _sent(bot_api)
     assert message["chat_id"] == CUSTOMER_CHAT
-    assert "/catalogo" in str(message["text"])
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto.
+    # El botón «Ver catálogo» en reply_markup se afirma en el ciclo A6, cuando lo agrega el canal.
+    assert COMMAND.search(str(message["text"])) is None
     assert model.calls == 0
 
 
@@ -354,7 +359,9 @@ def test_un_mensaje_sin_pedido_explica_como_pedir_sin_avisar_al_duenio(
     _post(telegram, "buenas tardes, estan abiertos hoy?")
 
     (reply,) = _to(bot_api, CUSTOMER_CHAT)
-    assert "/catalogo" in reply
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto.
+    # El botón «Ver catálogo» en reply_markup se afirma en el ciclo A6, cuando lo agrega el canal.
+    assert COMMAND.search(reply) is None
     assert _to(bot_api, OWNER_CHAT) == []
 
 
