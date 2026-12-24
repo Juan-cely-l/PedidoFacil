@@ -1,0 +1,5 @@
+{#- Respuesta de HTMX a un toque: la tarjeta tocada y la barra fuera de banda (research R4). -#}
+{% for product in products %}
+{% include "catalog_page/_card.html" %}
+{% endfor %}
+{% with oob = true %}{% include "catalog_page/_bar.html" %}{% endwith %}

@@ -10,7 +10,8 @@ No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db` (ADR 0006).
 import datetime
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import groupby
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -39,6 +40,8 @@ MAX_ITEMS = MAX_LINES  # FR-008: hasta 30 ítems distintos
 UNAVAILABLE_FALLBACK = "Un producto que ya no está disponible"
 # «producto» o «producto:variante», «x» y la cantidad. [0-9] y no \d, que acepta dígitos no latinos.
 _SELECTED = re.compile(r"(?P<key>[0-9]+(?::[0-9]+)?)x(?P<quantity>[0-9]+)")
+# Un toque en la página (research R4): «mas» es «Agregar» y «+», «menos» resta uno.
+_OPERATION = re.compile(r"(?P<action>mas|menos|quitar):(?P<key>[0-9]+(?::[0-9]+)?)")
 
 
 @dataclass(frozen=True)
@@ -212,6 +215,107 @@ def _unavailable_label(session: Session, key: str, *, business_id: int) -> str:
         return product.name
     variant = next((v for v in product.variants if v.id == int(variant_id)), None)
     return UNAVAILABLE_FALLBACK if variant is None else f"{product.name} — {variant.label}"
+
+
+@dataclass(frozen=True)
+class CatalogOption:
+    """Algo que se agrega con su propio botón: un producto sin presentaciones o una presentación."""
+
+    item_key: str
+    label: str
+    variant: str | None
+    unit_price: int
+    quantity: int
+
+
+@dataclass(frozen=True)
+class CatalogProduct:
+    """Una tarjeta del catálogo: el producto y lo que se puede agregar de él."""
+
+    product_id: int
+    name: str
+    options: tuple[CatalogOption, ...]
+
+
+@dataclass(frozen=True)
+class CatalogView:
+    """Lo que muestra la página: el catálogo con las cantidades elegidas, y la selección con su
+    total del catálogo vigente (escenario 4)."""
+
+    products: tuple[CatalogProduct, ...]
+    selection: CatalogSelection
+    priced: PricedSelection
+
+    @property
+    def at_limit(self) -> bool:
+        """Ya hay 30 ítems distintos: no se puede agregar otro (FR-008)."""
+        return len(self.selection.items) >= MAX_ITEMS
+
+
+def selection_values(selection: CatalogSelection) -> list[str]:
+    """La selección como va en la dirección: «7x2», «7:3x1» (research R4)."""
+    return [f"{selected.item_key}x{selected.quantity}" for selected in selection.items]
+
+
+def apply_operation(
+    session: Session, selection: CatalogSelection, operation: str, *, business_id: int
+) -> tuple[CatalogSelection, int | None]:
+    """Aplica un toque a la selección y devuelve la nueva y el producto tocado.
+
+    Una operación inválida, de un ítem que no es cotizable en el negocio o que pasaría de 30
+    ítems distintos no cambia nada; la cantidad no pasa de 999 (FR-008, FR-021). El producto es
+    `None` si la operación no nombra un ítem del negocio.
+    """
+    match = _OPERATION.fullmatch(operation)
+    if match is None:
+        return selection, None
+    quotable = {
+        item_key(item): item
+        for item in catalog.list_quotable_items(session, business_id=business_id)
+    }
+    key, action = match["key"], match["action"]
+    item = quotable.get(key)
+    if item is None:
+        return selection, None
+    items = list(selection.items)
+    index = next((n for n, selected in enumerate(items) if selected.item_key == key), None)
+    if index is None:
+        if action == "mas" and len(items) < MAX_ITEMS:
+            items.append(SelectedItem(key, 1))
+    elif action == "mas":
+        items[index] = replace(items[index], quantity=min(items[index].quantity + 1, MAX_QUANTITY))
+    elif action == "menos" and items[index].quantity > 1:
+        items[index] = replace(items[index], quantity=items[index].quantity - 1)
+    else:  # «quitar», o «menos» con cantidad 1
+        del items[index]
+    return CatalogSelection(tuple(items)), item.product_id
+
+
+def catalog_view(session: Session, selection: CatalogSelection, *, business_id: int) -> CatalogView:
+    """El catálogo del negocio con lo elegido, en el orden de `list_quotable_items`.
+
+    Lo que no es cotizable en el negocio no aparece ni suma (FR-021).
+    """
+    quantities = {selected.item_key: selected.quantity for selected in selection.items}
+    items = catalog.list_quotable_items(session, business_id=business_id)
+    products: list[CatalogProduct] = []
+    for product_id, group in groupby(items, key=lambda item: item.product_id):
+        options = tuple(_option(item, quantities) for item in group)
+        name = options[0].label.partition(" — ")[0]
+        products.append(CatalogProduct(product_id, name, options))
+    priced = price_selection(session, selection, business_id=business_id)
+    return CatalogView(tuple(products), selection, priced)
+
+
+def _option(item: QuotableItem, quantities: dict[str, int]) -> CatalogOption:
+    key = item_key(item)
+    return CatalogOption(
+        item_key=key,
+        label=item.label,
+        variant=item.label.partition(" — ")[2] or None,
+        unit_price=item.unit_price,
+        quantity=quantities.get(key, 0),
+    )
 
 
 def place_catalog_order(  # noqa: PLR0913  (todo por nombre, como quote_message)

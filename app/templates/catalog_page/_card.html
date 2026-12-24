@@ -1,0 +1,31 @@
+{#- Tarjeta de un producto: cada opción con su precio y sus botones (escenarios 2 y 3). -#}
+{% macro tap(token, product_id, option, action, name, text) -%}
+<button type="submit" form="seleccion" name="op" value="{{ action }}:{{ option.item_key }}"
+        formaction="/pedir/{{ token }}#p-{{ product_id }}"
+        hx-get="/pedir/{{ token }}" hx-include="#seleccion" hx-target="#p-{{ product_id }}"
+        hx-swap="outerHTML" hx-push-url="true"
+        aria-label="{{ name }}">{{ text }}</button>
+{%- endmacro %}
+<article class="producto" id="p-{{ product.product_id }}">
+  <h3>{{ product.name }}</h3>
+  {% for option in product.options %}
+  <div class="opcion">
+    <div>
+      {% if option.variant %}<span>{{ option.variant }}</span><br>{% endif %}
+      <small>{{ option.unit_price|cop }}</small>
+    </div>
+    {% if option.quantity %}
+    <div class="cantidad">
+      {{ tap(token, product.product_id, option, "menos", "Quitar uno de " ~ option.label, "−") }}
+      <span>{{ option.quantity }}</span>
+      {{ tap(token, product.product_id, option, "mas", "Agregar otro de " ~ option.label, "+") }}
+      {{ tap(token, product.product_id, option, "quitar", "Quitar " ~ option.label, "Quitar") }}
+    </div>
+    {% elif view.at_limit %}
+    <button type="button" disabled aria-label="Agregar {{ option.label }}">Agregar</button>
+    {% else %}
+    {{ tap(token, product.product_id, option, "mas", "Agregar " ~ option.label, "Agregar") }}
+    {% endif %}
+  </div>
+  {% endfor %}
+</article>
