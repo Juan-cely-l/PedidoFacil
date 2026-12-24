@@ -239,6 +239,8 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - Principio VI: (n) las páginas `/pedir/…` llevan `<meta name="referrer" content="no-referrer">` y la cabecera `Referrer-Policy: no-referrer`, para que el token no salga hacia el CDN de Pico.css.
 
   Fallo esperado: lo que falte de la estructura y `NotImplementedError` en el filtro. (i) y (k) pueden pasar desde el principio.
+
+  Agregado por el autor el 2026-12-24: (l) se prueba con los loggers reales `uvicorn.access` y `uvicorn.error`, con un registro de la forma del de uvicorn; tampoco va la llave de `/listo/{order_key}`, ni en el mensaje ni en la traza de un error. RD-4 (ícono y texto en cada mensaje) y los 44 px tienen su propia prueba. (c) exige también un botón principal en la confirmación. Los toques se cuentan por nombre accesible (el texto visible «Agregar» se repite en cada tarjeta), y con HTMX se sigue `hx-get` y `HX-Push-Url`. `make_page_app` (en `test_catalog_page.py`) arma la app de prueba para los dos archivos.
 - [ ] T030 [US1] ⛔ ALTO del rojo A8. Commit.
 - [ ] T031 [US1] Verde, con el filtro instalado en `_configure_logging`. Commit.
 - [ ] T032 [US1] Mutación:

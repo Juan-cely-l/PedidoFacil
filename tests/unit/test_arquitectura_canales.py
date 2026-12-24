@@ -16,10 +16,23 @@ ROOT = Path(__file__).resolve().parents[2]
 # Un adaptador por línea. El de WhatsApp (ADR 0006) se agrega aquí cuando exista.
 CHANNEL_ADAPTERS = [
     "app/routers/telegram.py",
+    # PED-118 (research R3): la página del catálogo y los canales que envían su resumen.
+    "app/routers/catalog_page.py",
+    "app/services/channels.py",
 ]
 
-# Lo que decide la regla o vuelve a analizar el mensaje: solo lo usa el servicio.
-FORBIDDEN_NAMES = frozenset({"is_greeting", "has_delivery_data", "quote_message"})
+# Lo que decide la regla o vuelve a analizar el mensaje: solo lo usa el servicio. Desde PED-118,
+# también lo que calcula precios, numera o lee el catálogo por su cuenta (research R3).
+FORBIDDEN_NAMES = frozenset(
+    {
+        "is_greeting",
+        "has_delivery_data",
+        "quote_message",
+        "effective_price",
+        "next_quote_number",
+        "list_active_products_with_variants",
+    }
+)
 FORBIDDEN_MODULES = frozenset({"app.services.greetings"})
 
 
@@ -87,3 +100,14 @@ def test_el_pedido_del_catalogo_no_importa_nada_que_consulte_la_ia(path: str) ->
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)
 
     assert sorted(m for m in _imported_modules(tree) if _touches_ai(m)) == []
+
+
+@pytest.mark.parametrize("adapter", CHANNEL_ADAPTERS)
+def test_ningun_adaptador_de_canal_lee_los_repositorios(adapter: str) -> None:
+    """PED-118, ciclo A8 (k), research R3: los adaptadores pasan por los servicios.
+
+    Regresión: pasa con el código actual; se verifica por mutación.
+    """
+    tree = ast.parse((ROOT / adapter).read_text(encoding="utf-8"), filename=adapter)
+
+    assert sorted(m for m in _imported_modules(tree) if m.startswith("app.repositories")) == []

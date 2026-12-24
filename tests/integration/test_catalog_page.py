@@ -142,8 +142,7 @@ def _dom(html: str) -> Node:
 # Aplicación y datos
 
 
-@pytest.fixture
-def page_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -> FastAPI:
+def make_page_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -> FastAPI:
     """La app con el canal de prueba como Telegram (research R3) y el chat del dueño.
 
     El proveedor de identidad simulado deja entrar al dueño para ver el detalle (escenario 8).
@@ -156,6 +155,11 @@ def page_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -
     application.state.channel_senders = {"telegram": RecordingSender()}
     application.dependency_overrides[get_identity_provider] = lambda: identity_provider
     return application
+
+
+@pytest.fixture
+def page_app(test_settings: Settings, identity_provider: FakeIdentityProvider) -> FastAPI:
+    return make_page_app(test_settings, identity_provider)
 
 
 @pytest.fixture

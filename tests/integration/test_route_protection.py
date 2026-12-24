@@ -131,3 +131,20 @@ def test_sin_sesion_las_rutas_publicas_no_redirigen_al_login(production_app: Fas
     assert exact == EXPECTED_PUBLIC
     assert ("GET", "/pedir/{token}") in routes
     assert redirected == []
+
+
+def test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico(production_app: FastAPI) -> None:
+    """PED-118, ciclo A8 (j), RD-2: lo que va bajo `/pedir/` es público, así que la gestión nunca
+    puede quedar debajo. Las únicas rutas bajo un prefijo público son las del catálogo.
+
+    Regresión: pasa con el código actual; se verifica por mutación.
+    """
+    under_prefix = {
+        path for _, path in _api_routes(production_app) if path.startswith(PUBLIC_PREFIXES)
+    }
+
+    assert under_prefix == {
+        "/pedir/{token}",
+        "/pedir/{token}/pedido",
+        "/pedir/{token}/listo/{order_key}",
+    }
