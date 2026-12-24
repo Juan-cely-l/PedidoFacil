@@ -252,9 +252,50 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Cierre de la parte A
 
-- [ ] T033 Contratos: `specs/004-cotizacion-con-ia/contracts/quote-service.md` (origen, `not_used` y `order_key`) y `specs/008-mensajes-sin-pedido/contracts/quote-service.md` (textos con el botón); `docs/despliegue.md` (borrado diferido del chat y filtro del registro de accesos).
-- [ ] T034 Refactor si hace falta. Correr `uv run pytest` (cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`.
-- [ ] T035 Tabla de requisito, prueba y archivo para cada FR y SC de la parte A, marcando lo no cubierto y lo que es de B o C. SC-001 y SC-007 son pruebas con 5 personas: no se automatizan y quedan como verificación manual en `quickstart.md`. Marcar las casillas y hacer el commit `docs(PED-118): …`.
+- [x] T033 Contratos: `specs/004-cotizacion-con-ia/contracts/quote-service.md` (origen, `not_used` y `order_key`) y `specs/008-mensajes-sin-pedido/contracts/quote-service.md` (textos con el botón); `docs/despliegue.md` (borrado diferido del chat y filtro del registro de accesos).
+- [x] T034 Refactor si hace falta. Correr `uv run pytest` (cobertura), `uv run ruff check .`, `uv run ruff format --check .` y `uv run mypy`.
+  - **Hecho** (2026-12-24): sin refactor pendiente. 1318 pasan y 8 se omiten, con 99,69 % de cobertura; ruff, ruff format --check y mypy en verde; las 8 pruebas de PostgreSQL pasan contra PostgreSQL 18.7 local.
+- [x] T035 Tabla de requisito, prueba y archivo para cada FR y SC de la parte A, marcando lo no cubierto y lo que es de B o C. SC-001 y SC-007 son pruebas con 5 personas: no se automatizan y quedan como verificación manual en `quickstart.md`. Marcar las casillas y hacer el commit `docs(PED-118): …`.
+
+  **Tabla de la parte A** (2026-12-24). «Manual» quiere decir que se verifica con
+  [quickstart.md](quickstart.md); «B» y «C», que es de esas partes.
+
+  | Requisito | Prueba principal | Archivo |
+  |---|---|---|
+  | FR-001 | `test_a6_a_…`, `test_a6_b_…`, `test_a6_c_…`, `test_a6_h_…` (botón); `test_a6_d_…` (catálogo vacío); `test_start_y_los_comandos_desconocidos_responden_el_saludo` | `tests/integration/test_telegram_webhook.py`, `tests/unit/test_telegram_replies.py` |
+  | FR-002 | `test_sc003_y_fr002_el_recorrido_completo_sin_ia_sin_sesion_y_sin_datos_de_contacto`; `test_escenario_5_…` (sin datos de contacto) | `tests/integration/test_catalog_page.py` |
+  | FR-003 | `test_el_token_es_largo_y_va_seguro_en_una_direccion`, `test_en_la_base_solo_queda_el_hash_del_token`, `test_el_enlace_guarda_su_negocio`; `test_a6_a_…` | `tests/unit/test_catalog_links.py`, `tests/integration/test_telegram_webhook.py` |
+  | FR-004 | `test_a_las_23_horas_el_enlace_ya_no_sirve`; `test_en_postgresql_el_enlace_vence_justo_a_las_23_horas`; `test_un_enlace_vencido_inventado_o_mal_formado_responde_404_igual` | `tests/unit/test_catalog_links.py`, `tests/integration/test_catalog_links_postgres.py`, `tests/integration/test_catalog_page.py` |
+  | FR-005 | `test_al_vencer_el_chat_se_borra_con_la_siguiente_emision` y `…_apertura` (borrado diferido, desvío documentado en R1 y `docs/despliegue.md`) | `tests/unit/test_catalog_links.py` |
+  | FR-006 | `test_un_enlace_vigente_muestra_el_catalogo_sin_sesion`; `test_escenario_4_el_total_sale_del_catalogo_aunque_el_precio_cambie` | `tests/integration/test_catalog_page.py` |
+  | FR-007 | `test_fr007_…` (viewport, nombres, `aria-live`, 44 px); 360 px y lector de pantalla: manual | `tests/integration/test_catalog_taps.py` |
+  | FR-008 | `test_fr008_…` (30 ítems); `test_mas_menos_y_quitar_…[mas_no_pasa_de_999]`; `test_descarta_lo_invalido_y_las_cantidades_fuera_de_1_a_999` | `tests/integration/test_catalog_page.py`, `tests/unit/test_catalog_orders.py` |
+  | FR-009 | `test_si_el_precio_cambio_responde_409_…`, `test_tras_409_o_422_un_toque_…`; `test_si_el_precio_cambio_no_se_guarda_ni_gasta_numero_ni_contador` | `tests/integration/test_catalog_page.py`, `tests/unit/test_catalog_orders.py` |
+  | FR-010 | `test_el_pedido_del_catalogo_no_importa_nada_que_consulte_la_ia`; `test_sc003_…` | `tests/unit/test_arquitectura_canales.py`, `tests/integration/test_catalog_page.py` |
+  | FR-011 | `test_el_doble_envio_del_mismo_formulario_guarda_una_sola_cotizacion`; `test_dos_pedidos_simultaneos_con_la_misma_llave_dejan_una_sola_cotizacion` | `tests/integration/test_catalog_page.py`, `tests/integration/test_catalog_links_postgres.py` |
+  | FR-012 | `test_el_sexto_pedido_con_el_mismo_enlace_responde_429_y_dice_que_hacer`; `test_con_pedidos_simultaneos_el_enlace_admite_exactamente_5` | `tests/integration/test_catalog_page.py`, `tests/integration/test_catalog_links_postgres.py` |
+  | FR-013 | `test_escenario_8_el_detalle_dice_que_llego_por_el_catalogo_sin_aviso_de_la_ia`; `test_las_cotizaciones_existentes_quedan_con_origen_mensaje` | `tests/integration/test_catalog_page.py`, `tests/integration/test_migrations.py` |
+  | FR-014 | `test_a6_e_un_pedido_por_texto_libre_sigue_igual_sin_boton_ni_enlace`; las pruebas de PED-93 y PED-117 sin cambios | `tests/integration/test_telegram_webhook.py` |
+  | FR-015 a FR-018 | C (fotos) | — |
+  | FR-019 | B (secciones) | — |
+  | FR-020 | `test_a6_i_el_webhook_envia_por_el_canal_registrado_de_telegram`; `test_sc005_…`; `test_un_adaptador_de_canal_no_decide_la_regla_ni_reanaliza_el_mensaje` | `tests/integration/test_telegram_webhook.py`, `tests/integration/test_catalog_page.py`, `tests/unit/test_arquitectura_canales.py` |
+  | FR-021 | `test_fr021_el_enlace_del_negocio_2_solo_muestra_y_suma_lo_suyo`; `test_un_enlace_de_otro_negocio_no_cotiza_productos_ajenos`; la guarda `test_solo_el_puente_conoce_el_negocio_1` (T025b). Fotos y secciones: B y C | `tests/integration/test_catalog_page.py`, `tests/unit/test_catalog_orders.py`, `tests/unit/test_business.py` |
+  | FR-022 | `test_fr022_dos_productos_se_piden_en_5_toques` (con y sin presentaciones, con y sin HTMX) | `tests/integration/test_catalog_taps.py` |
+  | FR-023 | `test_fr023_dos_pantallas_y_la_confirmacion_cada_una_con_un_boton_principal` | `tests/integration/test_catalog_taps.py` |
+  | FR-024 | `test_escenario_5_…`, `test_pedir_con_entrega_la_guarda`, `test_una_fecha_de_entrega_anterior_a_hoy_en_colombia_queda_por_confirmar` | `tests/integration/test_catalog_page.py` |
+  | FR-025 | `test_una_entrada_malformada_responde_422_con_que_hacer_sin_guardar_ni_enviar`; `test_rd4_cada_mensaje_tiene_role_alert_icono_y_texto` | `tests/integration/test_catalog_page.py`, `tests/integration/test_catalog_taps.py` |
+  | RD-2 | `test_sin_sesion_toda_ruta_no_publica_redirige_al_login`, `test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico` | `tests/integration/test_route_protection.py` |
+  | RD-3 | `test_rd3_el_color_de_accion_es_guayaba_y_solo_en_lo_que_se_toca`; a la vista: manual | `tests/integration/test_catalog_taps.py` |
+  | RD-4 | `test_rd4_cada_mensaje_tiene_role_alert_icono_y_texto` | `tests/integration/test_catalog_taps.py` |
+  | Principio VI (registros) | `test_el_registro_de_accesos_de_uvicorn_oculta_el_token_y_la_llave`, `test_los_logs_del_recorrido_…`, `test_un_error_de_la_base_en_el_catalogo_no_deja_el_token_en_el_log`, `test_las_paginas_del_catalogo_no_envian_referer` | `tests/unit/test_log_redaction.py`, `tests/integration/test_catalog_page.py`, `tests/integration/test_catalog_taps.py` |
+  | SC-001 | Manual, con 5 personas: **no cubierto aún** | `quickstart.md` |
+  | SC-002 | `test_escenarios_6_y_7_…` (todas las líneas `lista`); `test_escenario_6_se_guarda_sin_ia_con_precios_vigentes_y_todo_listo` | `tests/integration/test_catalog_page.py`, `tests/unit/test_catalog_orders.py` |
+  | SC-003 | `test_sc003_y_fr002_…` | `tests/integration/test_catalog_page.py` |
+  | SC-004 | `test_sc004_el_total_que_recibe_el_cliente_es_el_que_ve_el_duenio`; `test_la_confirmacion_muestra_el_mismo_resumen_que_llego_al_chat` | `tests/integration/test_catalog_page.py` |
+  | SC-005 | `test_sc005_el_recorrido_con_otro_canal_llega_a_ese_canal_y_no_a_telegram` | `tests/integration/test_catalog_page.py` |
+  | SC-006 | C (30 fotos) | — |
+  | SC-007 | Manual, con las 5 personas de SC-001: **no cubierto aún** | `quickstart.md` |
+  | Largos en PostgreSQL | `test_el_recorrido_completo_con_los_valores_mas_largos_se_guarda_en_postgresql`; `test_el_id_de_chat_mas_largo_de_telegram_cabe_en_chat_ref` | `tests/integration/test_catalog_journey_postgres.py`, `tests/unit/test_catalog_links.py` |
 - [ ] T036 `git push -u origin feature/PED-118-catalogo-con-fotos`, mostrar `git log origin/main..HEAD --oneline` y pausar Kindex. Sin PR: lo abre el autor.
 
 ---

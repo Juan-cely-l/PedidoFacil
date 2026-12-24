@@ -88,3 +88,25 @@ render_catalog_prompt(items: list[QuotableItem], message: str) -> str  # sin pre
 resolve_delivery_date(expr: DateExpression | None, today: date) -> tuple[date | None, bool]
 resolve_delivery_time(expr: str | None) -> tuple[time | None, bool]   # research R7b
 ```
+
+## Cotizaciones del catálogo (PED-118, specs/007-catalogo-con-fotos)
+
+Desde PED-118 una cotización también puede llegar por el catálogo, sin la IA
+(`app/services/catalog_orders.py`, [contrato](../../007-catalogo-con-fotos/contracts/catalog-links.md)).
+`quote_message` y `quote_channel_message` no cambian. Lo nuevo en `Quote`:
+
+| Campo | Mensaje (web o canal) | Catálogo |
+|---|---|---|
+| `origin` | `mensaje` (por defecto, también para las cotizaciones anteriores) | `catalogo` |
+| `ai_outcome` | `ok`, `timeout`, `provider_error`, `invalid_output` o `disabled` | `not_used`: la IA no se consultó |
+| `order_key` | nula | 22 caracteres de `secrets.token_urlsafe(16)`, con `UNIQUE (business_id, order_key)`: un mismo «Pedir cotización» guarda una sola cotización |
+| `catalog_link_id` | nulo | El enlace del que salió, sin llave foránea (el enlace se borra al vencer) |
+
+- **`ai_failed(quote)`** (`app/services/telegram_replies.py`) es verdadero solo si la IA se consultó
+  y no respondió bien: `not_used` no es una falla. Con `not_used` nunca aparece el aviso de que
+  la IA falló: ni al cliente, ni en el aviso al dueño, ni en el detalle de la web (research R7 de
+  la 007).
+- Una cotización del catálogo tiene todas sus líneas `lista`, con la etiqueta y el precio del
+  catálogo vigente, y nunca líneas por revisar (SC-002 de la 007).
+- Una fecha de entrega anterior a hoy en Colombia queda con `delivery_date_needs_review`, como
+  la regla de `resolve_delivery_date` para la IA.

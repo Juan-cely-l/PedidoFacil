@@ -65,3 +65,23 @@ Llama a `quote_channel_message` y elige el texto según el caso, sin volver a an
 | `QuoteSaved(quote)` | `quote_reply(quote, items)` | `owner_notice(quote, ...)` |
 | `GreetingOnly()` | `start_text()` (la bienvenida) | no |
 | `NoOrder()` | `NO_ORDER_TEXT` (la guía para pedir) | no |
+
+## Cambia con PED-118: textos sin comandos y el botón «Ver catálogo»
+
+Desde PED-118 ([especificación 007](../../007-catalogo-con-fotos/spec.md), FR-001, research R10)
+ningún texto al cliente menciona un comando. El adaptador adjunta el botón «Ver catálogo», con un
+enlace nuevo para ese chat (`issue_link`), y envía todo por `app.state.channel_senders["telegram"]`:
+
+| Caso | Texto | Botón |
+|---|---|---|
+| Saludo o `/start` y comandos desconocidos | `start_text(has_catalog=True)` | sí |
+| Mensaje sin pedido, o solo datos de entrega | `NO_ORDER_TEXT` | sí |
+| `/catalogo` | `catalog_text(items)` | sí |
+| Cotización en la que nada se reconoció | `quote_reply(quote, items)` | sí, en la última parte |
+| La IA falló, tardó o está desactivada | `REVIEW_TEXT`, que invita a elegir en el catálogo para una cotización exacta (decisión del autor del 2026-12-24) | sí |
+| Cotización con alguna línea lista | `quote_reply(quote, items)`, igual que antes (FR-014) | no |
+| Catálogo vacío | `EMPTY_CATALOG_TEXT`, o `start_text(has_catalog=False)` para `/start` | no, y no se emite enlace |
+| Aviso al dueño | `owner_notice(...)` | nunca |
+
+El botón es `web_app` en un chat privado con una URL `https`, y `url` en los demás casos
+(`TelegramSender`, research R2 de la 007).

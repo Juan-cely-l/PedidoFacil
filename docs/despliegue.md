@@ -128,8 +128,9 @@ que coincidir carácter por carácter con una de las registradas. Si no, Google 
 `redirect_uri_mismatch`.
 
 Qué queda público: `/health`, `/health/live` (Render los usa como health check), `/login`,
-`/login/google`, `/auth/google/callback` y `/telegram/webhook`, que no tiene sesión y lo protege
-su secreto (sección 4). Todo lo demás, incluido `/productos`, exige sesión y
+`/login/google`, `/auth/google/callback`, `/telegram/webhook`, que no tiene sesión y lo protege
+su secreto (sección 4), y todo lo que empieza con `/pedir/` (PED-118), que lo protege el token del
+enlace del catálogo. Todo lo demás, incluido `/productos`, exige sesión y
 sin ella redirige a `/login`. En producción no existen `/docs` ni `/openapi.json`.
 
 La sesión vive en una cookie firmada con `SECRET_KEY`, de tipo `HttpOnly`, `SameSite=lax` y
@@ -138,8 +139,9 @@ se use sin parar. Para salir antes, está el botón «Cerrar sesión».
 
 ### 4. Bot de Telegram
 
-El bot atiende a los clientes (HU-20): lista el catálogo con `/catalogo` y cotiza los mensajes con
-los precios del catálogo. Si la IA falla o algo no se reconoce, le avisa al dueño. Sin las dos
+El bot atiende a los clientes (HU-20): les ofrece el botón «Ver catálogo», que abre la página
+del catálogo por enlace (PED-118), y cotiza los mensajes con los precios del catálogo. `/catalogo`
+sigue respondiendo, ahora con el botón. Si la IA falla o algo no se reconoce, le avisa al dueño. Sin las dos
 primeras variables, el bot queda apagado, su webhook responde 404 y la app arranca igual.
 
 Variables en Render:
@@ -278,6 +280,23 @@ PED-118 trae la migración `5d0c3e7a9b21`, que es aditiva:
 
 Corre sola con `alembic upgrade head`, como la de PED-112.
 
+Antes de integrar:
+
+1. **Crear una rama de respaldo de producción en Neon**, a partir de la rama de producción y con
+   la fecha en el nombre, como en PED-112. Es el camino de vuelta si hay que recuperar datos.
+2. **Desplegar sin tráfico**, por la misma razón que en PED-112: mientras arranca la versión
+   nueva, la anterior sigue atendiendo.
+
+Después de desplegar, en el editor SQL de Neon sobre la rama de producción:
+
+```sql
+SELECT origin, count(*) FROM quote GROUP BY origin;  -- solo «mensaje», con el total de antes
+SELECT count(*) FROM catalog_link;                    -- 0: todavía nadie abrió un enlace
+```
+
+Y en la app: `/health` con el commit esperado, `/cotizaciones` con las cotizaciones existentes con
+su mismo número, y un saludo al bot que responda con el botón «Ver catálogo».
+
 **Revertir la migración** (`alembic downgrade 281a92525a72`) funciona con cualquier cantidad de
 negocios, pero **pierde información**:
 
@@ -290,6 +309,30 @@ negocios, pero **pierde información**:
 
 Como en PED-112, el `downgrade` se ejecuta con el código de PED-118 y **antes** del rollback de
 Render.
+
+### Datos del cliente y registros
+
+- **Borrado diferido del chat** (desvío frente a FR-005, research R1): el chat y el @usuario viven
+  solo en la fila de `catalog_link`, que se borra entera al vencer el enlace (23 horas), pero no en
+  ese instante: se borra en la primera emisión de un enlace o apertura del catálogo que ocurra
+  después. Mientras tanto el dato no se usa: un enlace vencido responde como inexistente. Borrar a
+  la hora exacta exigiría un proceso programado que el plan gratuito no da; se revisa si el
+  producto pasa a un plan con tareas programadas. Borrar al arrancar quedó descartado: el
+  arranque no debe tocar la base, para que Neon pueda suspenderse (especificación 001, SC-008).
+- **Registro de accesos**: uvicorn escribe la ruta de cada petición. Un filtro
+  (`app/log_redaction.py`, instalado al crear la app) cambia `/pedir/<token>` por `/pedir/***` y
+  `/listo/<order_key>` por `/listo/***` en el registro de accesos y en el de errores de uvicorn, y
+  el manejador de errores de la base hace lo mismo. Las páginas `/pedir/…` llevan
+  `Referrer-Policy: no-referrer`, así que la dirección con el token tampoco viaja al CDN de
+  Pico.css y HTMX.
+- **Registros de peticiones HTTP de Render** (límite aceptado): con un workspace *Pro* o superior,
+  Render genera un registro por cada petición HTTP a los servicios web desde internet, fuera de la
+  app, con el método, el código de estado y el «Requested URL», y se puede filtrar por la ruta
+  (https://render.com/docs/logging, consultado el 2026-12-24). En ese caso la ruta `/pedir/<token>`
+  quedaría en esos registros y el filtro de la app no los alcanza. Se acepta porque el token vence
+  a las 23 horas y solo permite pedir: no muestra el chat, el @usuario ni cotizaciones, y cada
+  enlace admite como máximo 5 cotizaciones. La misma página indica que la retención depende del
+  plan (14 días en *Pro*).
 
 ## Recuperación (rollback)
 
