@@ -941,6 +941,15 @@ def test_a6_c_un_pedido_en_el_que_nada_se_reconocio_trae_el_boton_y_el_aviso_no(
 def test_a6_d_con_el_catalogo_vacio_ningun_mensaje_lleva_el_boton_ni_crea_enlace(
     telegram: TestClient, bot_api: BotApi, text: str, expected: str
 ) -> None:
+    """`start` y `comando_desconocido` tuvieron rojo natural; los otros tres pasaban sin código
+    nuevo. Sensibilidad verificada por mutación el 2026-12-24 en `app/routers/telegram.py`:
+
+    - `comando_catalogo`: con `return catalog_text(items), True` en `_command`, falla con
+      `AssertionError: assert 'reply_markup' not in {'chat_id': 555, 'text': 'Todavía no hay
+      productos disponibles.', 'reply_markup': {...}}`;
+    - `saludo` y `pedido`: con `return EMPTY_CATALOG_TEXT, None, True` ante
+      `NothingToQuoteError`, fallan los dos con el mismo `AssertionError`.
+    """
     # Sin _seed: el catálogo está vacío (FR-001, única excepción; caso límite «Catálogo vacío»).
     _post(telegram, text)
 
@@ -954,9 +963,13 @@ def test_a6_d_con_el_catalogo_vacio_ningun_mensaje_lleva_el_boton_ni_crea_enlace
 def test_a6_e_un_pedido_por_texto_libre_sigue_igual_sin_boton_ni_enlace(
     telegram: TestClient, bot_api: BotApi
 ) -> None:
-    """Regresión (FR-014): pasa con el código actual; se verifica por mutación después del verde.
+    """Regresión (FR-014): una cotización reconocida responde lo mismo que antes, sin botón, y se
+    guarda como mensaje.
 
-    Una cotización reconocida responde lo mismo que antes, sin botón, y se guarda como mensaje.
+    Pasaba sin código nuevo. Sensibilidad verificada por mutación el 2026-12-24: con `return
+    quote_reply(quote, items), notice, True` en `_Reply._quote` (botón en toda cotización
+    guardada), falla con `AssertionError: assert 'reply_markup' not in {'chat_id': 555, 'text':
+    'Tu cotización\n...', 'reply_markup': {'inline_keyboard': [[{'text': 'Ver catálogo', ...}]]}}`.
     """
     ref = _seed(telegram)
     message = "dos tortas medianas y un cafe"
