@@ -196,6 +196,9 @@ def test_el_id_de_chat_mas_largo_de_telegram_cabe_en_chat_ref() -> None:
 
     El @usuario no tiene un largo máximo en la Bot API ni en https://telegram.org/faq (consultados
     el 2026-12-24); la prueba de PostgreSQL del recorrido usa el máximo de la columna (64).
+
+    Pasa sin código nuevo. Sensibilidad verificada por mutación el 2026-12-24: con
+    `CHAT_REF_MAX_LENGTH = 16`, falla con `AssertionError: assert 17 <= 16`.
     """
     longest = str(-(2**52 - 1))
 

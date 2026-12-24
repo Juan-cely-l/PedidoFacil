@@ -1342,7 +1342,14 @@ def test_sc003_y_fr002_el_recorrido_completo_sin_ia_sin_sesion_y_sin_datos_de_co
     ref: ReferenceCatalog,
     recorder: RecordingSender,
 ) -> None:
-    """Regresión (SC-003, FR-002): pasa con el código de A7b; se verifica por mutación."""
+    """Regresión (SC-003, FR-002): pasaba con el código de A7b. Sensibilidad verificada por
+    mutación el 2026-12-24 en `place_order`:
+
+    - exigiendo la IA (`if request.app.state.quote_extractor is None: raise RuntimeError`), falla
+      con `RuntimeError: la IA hace falta`;
+    - guardando algo en la sesión al mostrar el resumen (`request.session["visto"] = True`), falla
+      con `AssertionError: assert <Cookies[<Coo...ver.local />]> == {}`.
+    """
     page_app.state.quote_extractor = None
     page_app.dependency_overrides[get_quote_extractor] = lambda: None  # la IA desactivada
 
@@ -1363,7 +1370,11 @@ def test_sc004_el_total_que_recibe_el_cliente_es_el_que_ve_el_duenio(
     ref: ReferenceCatalog,
     recorder: RecordingSender,
 ) -> None:
-    """Regresión (SC-004): pasa con el código de A7b; se verifica por mutación."""
+    """Regresión (SC-004): pasaba con el código de A7b. Sensibilidad verificada por mutación el
+    2026-12-24: con el total del resumen menos el precio de la última línea en
+    `catalog_summary_text`, falla con `AssertionError: assert 'Total: $ 48.500' in 'Tu
+    cotización…Total: $ 4…'`.
+    """
     _journey(public, order_token, *_two_items(ref))
     (quote,) = _quotes(page_app)
     total = pesos(quote_total(quote))
@@ -1382,7 +1393,12 @@ def test_sc005_el_recorrido_con_otro_canal_llega_a_ese_canal_y_no_a_telegram(
     public: TestClient, page_app: FastAPI, ref: ReferenceCatalog, recorder: RecordingSender
 ) -> None:
     """Regresión (SC-005, historia 4, escenario 1): el canal de prueba se inyecta desde tests/ con
-    el nombre del canal real; la página y el servicio no cambian. Se verifica por mutación."""
+    el nombre del canal real; la página y el servicio no cambian.
+
+    Pasaba con el código de A7b. Sensibilidad verificada por mutación el 2026-12-24: enviando el
+    resumen siempre por `senders["telegram"]` en `_deliver`, falla con `AssertionError: assert []
+    == [SentToChanne...private=None)]`.
+    """
     whatsapp = RecordingSender()
     page_app.state.channel_senders = {"telegram": recorder, "whatsapp": whatsapp}
     token = _issue(page_app, channel=Channel.WHATSAPP)
@@ -1404,7 +1420,12 @@ def test_un_enlace_reenviado_no_muestra_el_chat_el_usuario_ni_cotizaciones(
     public: TestClient, page_app: FastAPI, ref: ReferenceCatalog
 ) -> None:
     """Regresión (caso límite «el cliente reenvía su enlace»): quien lo abre ve solo el catálogo,
-    y el resumen llega al chat original. Se verifica por mutación."""
+    y el resumen llega al chat original.
+
+    Pasaba con el código de A7b. Sensibilidad verificada por mutación el 2026-12-24: con
+    `alert=f"Hola @{link.customer_username}"` en el resumen, falla con `assert 'ana_cliente' not in
+    '<!doctype h...dy>\n</html>'`.
+    """
     original = RecordingSender()
     page_app.state.channel_senders = {"telegram": original}
     token = _issue(page_app, username=USERNAME, chat_ref=FORWARDED_CHAT)
@@ -1435,8 +1456,10 @@ def test_los_logs_del_recorrido_no_llevan_token_chat_usuario_ni_el_pedido(
     ref: ReferenceCatalog,
     app_log: pytest.LogCaptureFixture,
 ) -> None:
-    """Regresión (principio VI, research R12): pasa con el código de A7b; se verifica por
-    mutación."""
+    """Regresión (principio VI, research R12): pasaba con el código de A7b. Sensibilidad
+    verificada por mutación el 2026-12-24: con `logger.info("Pedido de %s", link.chat_ref)` en
+    `place_order`, falla con `AssertionError: assert '987654321' not in 'INFO pe...l=telegram'`.
+    """
     app_log.set_level(logging.DEBUG)
     token = _issue(page_app, username=USERNAME, chat_ref=FORWARDED_CHAT)
 
@@ -1486,6 +1509,11 @@ def test_una_entrada_malformada_responde_422_con_que_hacer_sin_guardar_ni_enviar
     app_log: pytest.LogCaptureFixture,
     case: str,
 ) -> None:
+    """`s_solo_basura` pasaba antes del verde: la basura se ignoraba y la selección vacía ya daba
+    422. Está protegido por dos capas. Verificado por mutación el 2026-12-24: saltando la basura
+    en `is_well_formed` sigue pasando (queda el 422 de la selección vacía); saltándola y quitando
+    además `EmptySelection` de `_refusal`, falla con `assert 409 == 422`.
+    """
     app_log.set_level(logging.DEBUG)
     cafe = _key(ref.cafe_id)
     form = _form_for(public, order_token, f"{cafe}x1")
