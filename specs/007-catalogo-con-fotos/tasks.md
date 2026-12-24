@@ -57,7 +57,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A1: modelo y migración (FR-013, R7, R11)
 
-- [ ] T003 [US1] Rojo: modelos sin migración:
+- [x] T003 [US1] Rojo: modelos sin migración:
   - `CatalogLink` en `app/models/catalog_link.py`, con las columnas, `CHECK` y llaves de [data-model.md](data-model.md);
   - en `app/models/quote.py`: `Quote.origin` (`QuoteOrigin`: `mensaje` o `catalogo`, por defecto `mensaje`), `Quote.order_key` con `UNIQUE (business_id, order_key)`, `Quote.catalog_link_id` (nulo, sin llave foránea) y `AiOutcome.NOT_USED = "not_used"`.
 
@@ -71,12 +71,13 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   En `tests/integration/test_migrations_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte A en PostgreSQL 18 local.
 
   Fallo esperado: las tablas y columnas no existen y la comparación con los modelos reporta diferencias.
-- [ ] T004 [US1] ⛔ ALTO del rojo A1. Commit `test(PED-118): …` con los modelos y las pruebas.
-- [ ] T005 [US1] Verde: la migración `migrations/versions/2026122x_<rev>_catalogo_por_enlace.py`, aditiva, con `batch_alter_table` para SQLite. Correr (f) contra PostgreSQL 18 local en Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`.
+- [x] T004 [US1] ⛔ ALTO del rojo A1. Commit `test(PED-118): …` con los modelos y las pruebas.
+- [x] T005 [US1] Verde: la migración `migrations/versions/20261223_5d0c3e7a9b21_catalogo_por_enlace.py`, aditiva, con `batch_alter_table` para SQLite. Correr (f) contra PostgreSQL 18 local en Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`.
+  - **Hecho** (f3511fe rojo, a34dfb1 verde). La prueba de PED-112 `test_la_reversion_con_dos_negocios_falla_y_no_cambia_nada` se ajustó con aprobación del autor: baja primero a `281a92525a72` y toma ahí la foto de «antes», porque ahora hay una migración encima. `docs/despliegue.md` registra lo que pierde la reversión.
 
 ### Ciclo A2: enlaces (FR-003, FR-004, FR-005, FR-021, R1)
 
-- [ ] T006 [US1] Rojo: esqueleto `app/services/catalog_links.py` (`issue_link`, `resolve_link` y `purge_expired_links`, las constantes `LINK_LIFETIME` y `LINK_MAX_QUOTES`) y `app/repositories/catalog_links.py`. Pruebas en `tests/unit/test_catalog_links.py`:
+- [x] T006 [US1] Rojo: esqueleto `app/services/catalog_links.py` (`issue_link`, `resolve_link` y `purge_expired_links`, las constantes `LINK_LIFETIME` y `LINK_MAX_QUOTES`) y `app/repositories/catalog_links.py`. Pruebas en `tests/unit/test_catalog_links.py`:
   - (a) el token tiene al menos 43 caracteres URL-safe y dos emisiones dan tokens distintos;
   - (b) en la base solo está `sha256(token)`: ninguna columna contiene el token;
   - (c) `resolve_link` lo encuentra antes de las 23 h y devuelve `None` justo a las 23 h (time-machine);
@@ -88,25 +89,27 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (i) en `tests/integration/test_catalog_links_postgres.py` (se omite sin `TEST_POSTGRES_URL`): con time-machine y fechas con zona, el enlace sirve a las 23 h menos 1 s, ya no sirve a las 23 h, y el borrado conserva el vigente.
 
   Fallo esperado: `NotImplementedError`.
-- [ ] T007 [US1] ⛔ ALTO del rojo A2. Commit.
-- [ ] T008 [US1] Verde de los enlaces. Commit.
-- [ ] T009 [US1] Mutación de las regresiones de A2, si alguna pasó antes del verde (por ejemplo (d), con `None` del esqueleto). Evidencia y commit.
+- [x] T007 [US1] ⛔ ALTO del rojo A2. Commit.
+- [x] T008 [US1] Verde de los enlaces. Commit.
+- [x] T009 [US1] Mutación de las regresiones de A2, si alguna pasó antes del verde (por ejemplo (d), con `None` del esqueleto). Evidencia y commit.
+  - **Hecho**: 02cf1d6 rojo (con la prueba del arranque y la de PostgreSQL con time-machine), c88a536 retira las pruebas del borrado al arrancar (especificación 001, SC-008), 4416577 verde, 4ae039a evidencia.
 
 ### Ciclo A3: selección y precios (FR-006, FR-008, FR-009, FR-021, R4, R6)
 
-- [ ] T010 [US1] Rojo: esqueleto `app/services/catalog_orders.py` (`parse_selection`, `price_selection` y los tipos `CatalogSelection` y `PricedSelection`). Pruebas en `tests/unit/test_catalog_orders.py`:
+- [x] T010 [US1] Rojo: esqueleto `app/services/catalog_orders.py` (`parse_selection`, `price_selection` y los tipos `CatalogSelection` y `PricedSelection`). Pruebas en `tests/unit/test_catalog_orders.py`:
   - (a) `parse_selection` lee `7x2` y `7:3x1`, descarta entradas inválidas, cantidades fuera de 1–999 y repetidos, y se queda con 30 ítems como máximo;
   - (b) `price_selection` toma la etiqueta y el precio de `list_quotable_items`, y suma el total en pesos enteros;
   - (c) un producto con presentaciones solo se cotiza por presentación, y una presentación sin precio propio usa el precio vigente de su producto (regla de `effective_price`);
   - (d) un ítem desactivado o de otro negocio va a «no disponibles» y no suma (FR-021).
 
   Fallo esperado: `NotImplementedError`.
-- [ ] T011 [US1] ⛔ ALTO del rojo A3. Commit.
-- [ ] T012 [US1] Verde. Commit. Si alguna prueba de A3 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+- [x] T011 [US1] ⛔ ALTO del rojo A3. Commit.
+- [x] T012 [US1] Verde. Commit. Si alguna prueba de A3 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+  - **Hecho**: dbe94cb rojo (con la presentación sin precio propio), 368265a verde, 73c0a89 evidencia.
 
 ### Ciclo A4: el pedido (FR-009 a FR-012, SC-002, SC-003, R5, R6, R7)
 
-- [ ] T013 [US1] Rojo: esqueleto de `place_catalog_order` y de los tipos de `CatalogOrderResult`. Pruebas en `tests/unit/test_catalog_orders.py`:
+- [x] T013 [US1] Rojo: esqueleto de `place_catalog_order` y de los tipos de `CatalogOrderResult`. Pruebas en `tests/unit/test_catalog_orders.py`:
   - (a) guarda con `origin = 'catalogo'`, `ai_outcome = 'not_used'` y el siguiente número del negocio, con todas las líneas listas, sin por revisar, y la entrega (escenario 6, SC-002);
   - (b) **no consulta la IA**: en `tests/unit/test_arquitectura_canales.py`, con `ast`, `app/services/catalog_orders.py` no importa `pydantic_ai`, `app.services.quote_ai` ni `app.services.quotes` (reemplaza la prueba de la firma, por decisión del autor). La prueba de punta a punta con la IA desactivada es A7 (q);
   - (c) el total vigente distinto de `seen_total` → `PriceChanged`, sin guardar ni subir el contador ni el número;
@@ -119,9 +122,10 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   En `tests/integration/test_catalog_links_postgres.py` (nuevo, se omite sin `TEST_POSTGRES_URL`): (i) 10 pedidos simultáneos con `order_key` distintos sobre un enlace con 0 dejan exactamente 5 cotizaciones y `quote_count = 5`; (j) 2 pedidos simultáneos con el **mismo** `order_key` dejan 1 cotización y 1 `AlreadyPlaced`, sin errores, con el contador en 1 y el número del negocio subido una sola vez.
 
   Fallo esperado: `NotImplementedError`.
-- [ ] T014 [US1] ⛔ ALTO del rojo A4. Commit.
-- [ ] T015 [US1] Verde de `place_catalog_order` (contrato [catalog-links.md](contracts/catalog-links.md), pasos 1 a 7). Correr (i) en PostgreSQL 18 local. Commit.
-- [ ] T016 [US1] Mutación:
+- [x] T014 [US1] ⛔ ALTO del rojo A4. Commit.
+- [x] T015 [US1] Verde de `place_catalog_order` (contrato [catalog-links.md](contracts/catalog-links.md), pasos 1 a 8). Correr (i) y (j) en PostgreSQL 18 local. Commit.
+  - **Hecho**: 4e10d15 y 398901d rojo, e845cac verde, 3cd232e evidencia de 9 mutaciones. Decisiones del autor: el `order_key` va primero; **opción A**: `place_catalog_order` recibe `business_id` por nombre y lanza `ValueError` si no es el del enlace, así que la guarda de PED-112 `test_solo_el_puente_conoce_el_negocio_1` pasa sin tocarla; un `IntegrityError` solo se convierte en `AlreadyPlaced` si existe la cotización con ese `order_key`. `item_key` y `MAX_LINES` pasaron a los modelos.
+- [x] T016 [US1] Mutación:
   - para (f) y (i): quitar `quote_count < 5` del `UPDATE` en PostgreSQL;
   - para (e): quitar el `UNIQUE (business_id, order_key)` del modelo o el manejo de `IntegrityError`;
   - para (c): comparar con el total guardado en lugar del vigente;
@@ -132,8 +136,8 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A5: textos, botón y canales (FR-001, FR-020, R2, R3, R10)
 
-- [ ] T017 [US1] Cambiar las 4 pruebas existentes que exigen `/catalogo` y contradicen FR-001, como aprobó el autor el 2026-12-23: `tests/unit/test_telegram_replies.py:89` y `:261` afirman que el texto no tiene ningún comando (`re.search(r"/\w+", text) is None`); `tests/integration/test_telegram_webhook.py:235` y `:357` afirman además el botón «Ver catálogo» en `reply_markup`. No se usa «no contiene /». Las dos de respuestas van en el rojo de A5; las dos del webhook, en el rojo de A6, porque el botón lo agrega el adaptador y en A5 seguirían en rojo después del verde.
-- [ ] T018 [US1] Rojo. En `tests/unit/test_telegram_replies.py`:
+- [x] T017 [US1] Cambiar las 4 pruebas existentes que exigen `/catalogo` y contradicen FR-001, como aprobó el autor el 2026-12-23: `tests/unit/test_telegram_replies.py:89` y `:261` afirman que el texto no tiene ningún comando (`re.search(r"/\w+", text) is None`); `tests/integration/test_telegram_webhook.py:235` y `:357` afirman además el botón «Ver catálogo» en `reply_markup`. No se usa «no contiene /». **Cómo quedó**: las dos de respuestas, en el rojo de A5 (57c4d0a). Las dos del webhook se partieron: la parte del texto sin comandos (regex) va en A5 (f86c500), porque el texto cambia en el verde de A5 y sin ella la suite no pasaba; la parte del botón «Ver catálogo» en `reply_markup` va en el **rojo de A6** (T021), cuando el adaptador lo agrega.
+- [x] T018 [US1] Rojo. En `tests/unit/test_telegram_replies.py`:
   - (a) `start_text(has_catalog=True)` y `NO_ORDER_TEXT` no contienen «/» y mencionan «Ver catálogo»;
   - (b) `start_text(has_catalog=False)` no menciona el botón;
   - (c) `catalog_summary_text(quote)` trae cada línea, el total igual a `quote_total(quote)` y no trae ids ni enlaces internos;
@@ -147,12 +151,13 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (h) el texto del botón es «Ver catálogo».
 
   Esqueletos con `NotImplementedError`.
-- [ ] T019 [US1] ⛔ ALTO del rojo A5. Commit.
-- [ ] T020 [US1] Verde. Commit. Si alguna prueba de A5 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+- [x] T019 [US1] ⛔ ALTO del rojo A5. Commit.
+- [x] T020 [US1] Verde. Commit. Si alguna prueba de A5 pasó contra el esqueleto, se verifica por mutación con evidencia en su docstring, en un commit aparte.
+  - **Hecho**: 57c4d0a rojo, f86c500 webhook sin comandos, 10eb71d verde, be4ee46 evidencia (send_message sin teclado y el texto del botón).
 
 ### Ciclo A6: el bot entrega el botón (FR-001, FR-014, escenario 1)
 
-- [ ] T021 [US1] Rojo en `tests/integration/test_telegram_webhook.py`:
+- [ ] T021 [US1] **← siguiente.** Rojo en `tests/integration/test_telegram_webhook.py`. Incluye la parte pendiente de T017: `test_start_y_los_comandos_desconocidos_responden_el_saludo` y `test_un_mensaje_sin_pedido_explica_como_pedir_sin_avisar_al_duenio` afirman además el botón «Ver catálogo» en `reply_markup`. Y:
   - (a) un saludo recibe `start_text(has_catalog=True)` con el botón, y se crea un enlace para ese chat y ese negocio;
   - (b) la guía (mensaje sin pedido) y `/catalogo` traen el botón;
   - (c) un pedido en el que nada se reconoció trae el botón;
@@ -196,6 +201,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (x) un enlace de un canal sin sender registrado responde `503` con «Este canal todavía no está disponible…» en todas las rutas `/pedir/…`, sin guardar nada; la aplicación de producción (`create_app`) solo registra `"telegram"`.
 
   Fallo esperado: `NotImplementedError` o 303 al login (la ruta todavía no es pública).
+- [ ] T025b [US1] **Ampliación aprobada de la guarda de PED-112** (`tests/unit/test_business.py::test_solo_el_puente_conoce_el_negocio_1`), aprobada por el autor el 2026-12-23: la ruta pública obtiene el negocio con `resolve_link`, no con el puente. Se agrega `resolve_link` a los nombres reconocidos como fuente del negocio (junto a `provisional_business_id` y `BusinessIdDep`), con el docstring explicando que el enlace es la otra entrada que la especificación 007 le pide a DA-1, y se verifica por mutación (una función que llama a una función por negocio sin recibir `business_id`, sin puente y sin `resolve_link` → falla).
 - [ ] T026 [US1] ⛔ ALTO del rojo A7. Commit.
 - [ ] T027 [US1] Verde: rutas, plantillas `app/templates/catalog_page/*.html` (Pico.css, barra fija, color guayaba RD-3 y mensajes con ícono RD-4), `channel_senders` en `app/main.py` y «Llegó por el catálogo» en `app/templates/quotes/detail.html`. Commit.
 - [ ] T028 [US1] Mutación de las regresiones de A7. Evidencia y commit.
