@@ -157,7 +157,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A6: el bot entrega el botón (FR-001, FR-014, escenario 1)
 
-- [ ] T021 [US1] **← siguiente.** Rojo en `tests/integration/test_telegram_webhook.py`. Incluye la parte pendiente de T017: `test_start_y_los_comandos_desconocidos_responden_el_saludo` y `test_un_mensaje_sin_pedido_explica_como_pedir_sin_avisar_al_duenio` afirman además el botón «Ver catálogo» en `reply_markup`. Y:
+- [x] T021 [US1] Rojo en `tests/integration/test_telegram_webhook.py`. Incluye la parte pendiente de T017: `test_start_y_los_comandos_desconocidos_responden_el_saludo` y `test_un_mensaje_sin_pedido_explica_como_pedir_sin_avisar_al_duenio` afirman además el botón «Ver catálogo» en `reply_markup`. Y:
   - (a) un saludo recibe `start_text(has_catalog=True)` con el botón, y se crea un enlace para ese chat y ese negocio;
   - (b) la guía (mensaje sin pedido) y `/catalogo` traen el botón;
   - (c) un pedido en el que nada se reconoció trae el botón;
@@ -172,13 +172,14 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   Decisiones del autor del 2026-12-24: una cotización reconocida responde sin botón ni enlace, y la guía con datos de entrega lleva el botón. `channel_senders` se crea en este ciclo (antes en A7); las pruebas inyectan el bot simulado como hoy, envuelto en un `TelegramSender`.
 
   Fallo esperado: no hay `reply_markup`, no se crea el enlace, `REVIEW_TEXT` no menciona el catálogo y `channel_senders` no existe.
-- [ ] T022 [US1] ⛔ ALTO del rojo A6. Commit.
-- [ ] T023 [US1] Verde en `app/routers/telegram.py`: emitir el enlace con `issue_link` y enviar con `channel_senders["telegram"]`. Commit.
-- [ ] T024 [US1] Mutación de (e) y de los tres casos de (d) que pasan sin código nuevo (`/catalogo`, saludo y pedido con el catálogo vacío). Evidencia y commit.
+- [x] T022 [US1] ⛔ ALTO del rojo A6. Commit.
+- [x] T023 [US1] Verde en `app/routers/telegram.py`: emitir el enlace con `issue_link` y enviar con `channel_senders["telegram"]`. Commit.
+- [x] T024 [US1] Mutación de (e) y de los tres casos de (d) que pasan sin código nuevo (`/catalogo`, saludo y pedido con el catálogo vacío). Evidencia y commit.
+  - **Hecho**: e845e52 rojo (22 fallan), d1b6025 verde, bdf1684 evidencia de 3 mutaciones. `app.state.channel_senders` y `RecordingSender` (`tests/doubles.py`) ya existen; A7 solo los usa. El botón va en la última parte de un mensaje partido.
 
 ### Ciclo A7: las páginas del catálogo (escenarios 2 a 10, casos límite, SC-004, SC-005, FR-021)
 
-- [ ] T025 [US1] Rojo: `PUBLIC_PREFIXES` en `app/security.py`, y el esqueleto de `app/routers/catalog_page.py` y de sus plantillas. Pruebas en `tests/integration/test_catalog_page.py`:
+- [ ] T025 [US1] **← siguiente.** Rojo: `PUBLIC_PREFIXES` en `app/security.py`, y el esqueleto de `app/routers/catalog_page.py` y de sus plantillas. Pruebas en `tests/integration/test_catalog_page.py`:
   - (a) escenario 2: «Agregar» deja cantidad 1, con «+», «−» y «Quitar»;
   - (b) escenario 3: cada presentación con su precio y su «Agregar», y el producto sin botón;
   - (c) escenario 4: la barra muestra la cantidad y el total del servidor;
@@ -203,12 +204,12 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (v) confirmación: `GET /pedir/{token}/listo/{order_key}` sin sesión responde 200 con el `order_key` de una cotización de ese enlace, y 404 con la página de enlace no válido con un `order_key` de otro enlace o inventado; después del vencimiento (time-machine), 404 también con el propio;
   - (w) HTMX: «Agregar» con `HX-Request` responde solo la tarjeta del producto y la barra (`hx-swap-oob`), y la forma de la página lleva `hx-get`, `hx-push-url="true"` y `hx-target`; sin `HX-Request`, la página entera vuelve con el ancla `#p-{id}` en la acción del formulario; la página carga HTMX con `integrity`;
   - (y) FR-008 en la interfaz: con 30 ítems distintos elegidos, «Agregar» en un ítem nuevo no está disponible (deshabilitado y sin acción) y la página dice por qué («Ya elegiste 30 productos distintos, el máximo de una cotización.»), con `role="alert"`. `parse_selection` recorta a 30 solo como defensa: el cliente nunca pierde un producto sin aviso;
-  - (x) un enlace de un canal sin sender registrado responde `503` con «Este canal todavía no está disponible…» en todas las rutas `/pedir/…`, sin guardar nada; la aplicación de producción (`create_app`) solo registra `"telegram"`.
+  - (x) un enlace de un canal sin sender registrado responde `503` con «Este canal todavía no está disponible…» en todas las rutas `/pedir/…`, sin guardar nada. Que `create_app` solo registre `"telegram"` ya lo prueba A6 (j).
 
   Fallo esperado: `NotImplementedError` o 303 al login (la ruta todavía no es pública).
 - [ ] T025b [US1] **Ampliación aprobada de la guarda de PED-112** (`tests/unit/test_business.py::test_solo_el_puente_conoce_el_negocio_1`), aprobada por el autor el 2026-12-23: la ruta pública obtiene el negocio con `resolve_link`, no con el puente. Se agrega `resolve_link` a los nombres reconocidos como fuente del negocio (junto a `provisional_business_id` y `BusinessIdDep`), con el docstring explicando que el enlace es la otra entrada que la especificación 007 le pide a DA-1, y se verifica por mutación (una función que llama a una función por negocio sin recibir `business_id`, sin puente y sin `resolve_link` → falla).
 - [ ] T026 [US1] ⛔ ALTO del rojo A7. Commit.
-- [ ] T027 [US1] Verde: rutas, plantillas `app/templates/catalog_page/*.html` (Pico.css, barra fija, color guayaba RD-3 y mensajes con ícono RD-4), `channel_senders` en `app/main.py` y «Llegó por el catálogo» en `app/templates/quotes/detail.html`. Commit.
+- [ ] T027 [US1] Verde: rutas, plantillas `app/templates/catalog_page/*.html` (Pico.css, barra fija, color guayaba RD-3 y mensajes con ícono RD-4) y «Llegó por el catálogo» en `app/templates/quotes/detail.html`. Commit.
 - [ ] T028 [US1] Mutación de las regresiones de A7. Evidencia y commit.
 
 ### Ciclo A8: toques, accesibilidad, protección de rutas, arquitectura y logs de acceso (FR-007, FR-022, FR-023, RD-2, R3, R12)
