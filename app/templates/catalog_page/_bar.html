@@ -1,5 +1,5 @@
 {#- La barra de abajo: aviso, selección actual y el único botón principal (escenarios 4 y 10). -#}
-<footer class="barra" id="barra"{% if oob %} hx-swap-oob="true"{% endif %}>
+<footer class="barra" id="barra" aria-live="polite"{% if oob %} hx-swap-oob="true"{% endif %}>
   {% if view.at_limit %}
   <p role="alert"><span aria-hidden="true">⚠️</span>
     Ya elegiste 30 productos distintos, el máximo de una cotización.</p>

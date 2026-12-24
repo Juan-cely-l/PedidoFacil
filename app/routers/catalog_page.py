@@ -14,12 +14,14 @@ import datetime
 import logging
 import re
 import secrets
-from typing import Annotated, assert_never
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any, assert_never
 from urllib.parse import urlencode
 
 import httpx2
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Header, Query, Request, status
 from fastapi.responses import RedirectResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from sqlmodel import Session
 
@@ -51,7 +53,23 @@ from app.services.channels import ChannelSender
 from app.services.telegram_replies import catalog_summary_text, owner_notice
 from app.templating import cop, templates
 
-router = APIRouter(tags=["catálogo"])
+
+class _NoReferrerRoute(APIRoute):
+    """Toda respuesta de `/pedir/…`, incluidos el 404, el 503 y las redirecciones, lleva
+    `Referrer-Policy: no-referrer`: la dirección con el token no viaja al CDN (research R12)."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def no_referrer(request: Request) -> Response:
+            response = await handler(request)
+            response.headers["Referrer-Policy"] = "no-referrer"
+            return response
+
+        return no_referrer
+
+
+router = APIRouter(tags=["catálogo"], route_class=_NoReferrerRoute)
 logger = logging.getLogger("pedidofacil.catalog_page")
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -362,5 +380,7 @@ def order_done(request: Request, token: str, order_key: str, session: SessionDep
     if quote is None:
         return _invalid(request)
     return templates.TemplateResponse(
-        request, "catalog_page/done.html", {"summary": catalog_summary_text(quote)}
+        request,
+        "catalog_page/done.html",
+        {"summary": catalog_summary_text(quote), "catalog_url": f"/pedir/{token}"},
     )

@@ -15,6 +15,7 @@ from app import APP_NAME, __version__
 from app.config import Settings, get_settings
 from app.db import build_engine
 from app.errors import handle_database_error
+from app.log_redaction import CatalogPathFilter
 from app.routers import auth, catalog, catalog_page, health, quotes, telegram
 from app.security import (
     SESSION_COOKIE,
@@ -55,6 +56,12 @@ def _configure_logging(level: str) -> None:
     # todo el proceso, aunque alguien baje el nivel del logger raíz. No quitar para depurar:
     # reabre la fuga.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
+    # PED-118 (research R12): uvicorn escribe la ruta de cada petición; la del catálogo lleva el
+    # token del enlace y la llave del pedido.
+    for name in ("uvicorn.access", "uvicorn.error"):
+        uvicorn_logger = logging.getLogger(name)
+        if not any(isinstance(f, CatalogPathFilter) for f in uvicorn_logger.filters):
+            uvicorn_logger.addFilter(CatalogPathFilter())
 
 
 @asynccontextmanager
