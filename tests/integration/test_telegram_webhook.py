@@ -14,21 +14,31 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.config import Settings
 from app.dependencies import get_quote_extractor
 from app.models.catalog import ProductInput
-from app.models.quote import Quote
+from app.models.catalog_link import CatalogLink
+from app.models.quote import AiOutcome, Quote, QuoteOrigin
 from app.routers.telegram import SECRET_HEADER, WEBHOOK_PATH, get_telegram_bot
 from app.services import catalog
+from app.services.catalog_links import hash_token
+from app.services.channels import TelegramSender
 from app.services.telegram import TelegramBot
-from app.services.telegram_replies import EMPTY_CATALOG_TEXT, NO_ORDER_TEXT, start_text
+from app.services.telegram_replies import (
+    EMPTY_CATALOG_TEXT,
+    NO_ORDER_TEXT,
+    REVIEW_TEXT,
+    start_text,
+)
 from tests.doubles import (
     EMPTY_EXTRACTION,
     OTHER_BUSINESS_QUOTES,
+    RecordingSender,
     ReferenceCatalog,
     ScriptedModel,
+    SentToChannel,
     create_test_schema,
     extraction_model,
     failing_model,
@@ -89,6 +99,8 @@ def _app(settings: Settings, bot_api: BotApi, model: ScriptedModel) -> FastAPI:
     create_test_schema(application.state.engine)
     bot = TelegramBot(TOKEN, transport=httpx2.MockTransport(bot_api.handle))
     application.dependency_overrides[get_telegram_bot] = lambda: bot
+    # PED-118: el webhook envía por el canal registrado, que envuelve al mismo bot simulado.
+    application.state.channel_senders = {"telegram": TelegramSender(bot)}
     agent = quote_agent(model)
     application.dependency_overrides[get_quote_extractor] = lambda: agent
     return application
@@ -185,6 +197,31 @@ def _sent(bot_api: BotApi) -> list[dict[str, object]]:
     return sent
 
 
+def _catalog_button(message: dict[str, object]) -> tuple[str, str]:
+    """El único botón del mensaje: «Ver catálogo», con su tipo (`web_app` o `url`) y su URL.
+
+    Falla si el mensaje no trae `reply_markup` o trae otro teclado (PED-118, FR-001, R2).
+    """
+    assert "reply_markup" in message, "el mensaje no trae el botón «Ver catálogo»"
+    markup = message["reply_markup"]
+    assert isinstance(markup, dict)
+    ((button,),) = markup["inline_keyboard"]
+    assert button["text"] == "Ver catálogo"
+    (kind,) = set(button) - {"text"}
+    if kind == "web_app":
+        return kind, str(button["web_app"]["url"])
+    assert kind == "url"
+    return kind, str(button["url"])
+
+
+def _links(client: TestClient) -> list[CatalogLink]:
+    """Los enlaces del catálogo guardados, en orden de creación."""
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with Session(app.state.engine) as session:
+        return list(session.exec(select(CatalogLink).order_by(col(CatalogLink.id))).all())
+
+
 def _post(client: TestClient, text: str) -> None:
     response = client.post(
         WEBHOOK_PATH,
@@ -231,13 +268,17 @@ def test_start_y_los_comandos_desconocidos_responden_el_saludo(
     telegram: TestClient, bot_api: BotApi, model: ScriptedModel, command: str
 ) -> None:
     # Un comando desconocido no se manda a la IA: gastaría cuota en algo que no es un pedido.
+    # Con el catálogo vacío no va el botón (FR-001); ese caso lo prueba el ciclo A6 (d).
+    _seed(telegram)
     _post(telegram, command)
 
     (message,) = _sent(bot_api)
     assert message["chat_id"] == CUSTOMER_CHAT
-    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto.
-    # El botón «Ver catálogo» en reply_markup se afirma en el ciclo A6, cuando lo agrega el canal.
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto,
+    # y el botón «Ver catálogo» en reply_markup.
     assert COMMAND.search(str(message["text"])) is None
+    assert message["text"] == start_text(has_catalog=True)
+    _catalog_button(message)
     assert model.calls == 0
 
 
@@ -359,13 +400,16 @@ def test_un_mensaje_sin_pedido_explica_como_pedir_sin_avisar_al_duenio(
     _post(telegram, "buenas tardes, estan abiertos hoy?")
 
     (reply,) = _to(bot_api, CUSTOMER_CHAT)
-    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto.
-    # El botón «Ver catálogo» en reply_markup se afirma en el ciclo A6, cuando lo agrega el canal.
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): ningún comando en el texto,
+    # y el botón «Ver catálogo» en reply_markup.
     assert COMMAND.search(reply) is None
+    (message,) = _sent(bot_api)
+    _catalog_button(message)
     assert _to(bot_api, OWNER_CHAT) == []
 
 
-REVIEW = "Recibimos tu mensaje; el dueño lo revisará."
+# PED-118: desde el ciclo A6 invita al catálogo (research R10); se compara con la constante.
+REVIEW = REVIEW_TEXT
 
 
 @pytest.mark.parametrize("case", ["tiempo_agotado", "error_503", "ia_desactivada"])
@@ -763,3 +807,291 @@ def test_un_mensaje_descartado_no_deja_en_los_logs_el_texto_ni_el_usuario(
     assert len(_to(bot_api, CUSTOMER_CHAT)) == 1  # el flujo corrió de verdad
     assert message not in app_log.text
     assert "usuario_centinela" not in app_log.text
+
+
+# PED-118, ciclo A6 (specs/007-catalogo-con-fotos, FR-001, FR-014, historia 1, escenario 1): el
+# bot adjunta el botón «Ver catálogo» y emite un enlace nuevo para ese chat y ese negocio.
+
+HTTPS_BASE_URL = "https://pedidos.example"
+USERNAME = "ana_reposteria"
+
+
+@pytest.fixture
+def telegram_https(
+    test_settings: Settings, bot_api: BotApi, model: ScriptedModel
+) -> Iterator[TestClient]:
+    """Como `telegram`, con una URL pública `https`: la única que admite `web_app` (R2)."""
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        secret_key=test_settings.secret_key,
+        telegram_bot_token=SecretStr(TOKEN),
+        telegram_webhook_secret=SecretStr(SECRET),
+        owner_telegram_chat_id=OWNER_CHAT,
+        public_base_url=HTTPS_BASE_URL,
+    )
+    with TestClient(_app(settings, bot_api, model)) as client:
+        yield client
+
+
+def _post_from(
+    client: TestClient, text: str, *, chat: dict[str, object], username: str | None = USERNAME
+) -> None:
+    """Un mensaje desde `chat` (privado o grupo), con o sin @usuario."""
+    sender: dict[str, object] = {"id": 4242, "is_bot": False, "first_name": "Ana"}
+    if username is not None:
+        sender["username"] = username
+    update = _update(text=text)
+    update["message"] = {**update["message"], "chat": chat, "from": sender}  # type: ignore[dict-item]
+    response = client.post(
+        WEBHOOK_PATH, json=update, headers={SECRET_HEADER: SECRET}, follow_redirects=False
+    )
+    assert response.status_code == 200
+
+
+def _token(url: str, base_url: str) -> str:
+    """El token de la URL del botón, que debe ser exactamente `{base_url}/pedir/{token}`."""
+    prefix = f"{base_url}/pedir/"
+    assert url.startswith(prefix)
+    token = url.removeprefix(prefix)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
+    return token
+
+
+def test_a6_a_un_saludo_trae_el_boton_web_app_y_crea_el_enlace_de_ese_chat(
+    telegram_https: TestClient, bot_api: BotApi
+) -> None:
+    _seed(telegram_https)
+
+    _post_from(telegram_https, "hola", chat={"id": CUSTOMER_CHAT, "type": "private"})
+
+    (message,) = _sent(bot_api)
+    assert message["chat_id"] == CUSTOMER_CHAT
+    assert message["text"] == start_text(has_catalog=True)
+    kind, url = _catalog_button(message)
+    assert kind == "web_app"  # chat privado y https: se abre dentro de Telegram
+    token = _token(url, HTTPS_BASE_URL)
+    (link,) = _links(telegram_https)
+    assert link.token_hash == hash_token(token)  # el botón abre justo el enlace guardado
+    assert (link.business_id, link.channel, link.chat_ref) == (1, "telegram", str(CUSTOMER_CHAT))
+    assert link.customer_username == USERNAME
+    assert link.quote_count == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "extraction"),
+    [
+        pytest.param("¿hasta qué hora atienden?", EMPTY_EXTRACTION, id="guia"),
+        pytest.param(
+            "para el sábado a las 3",
+            {
+                **EMPTY_EXTRACTION,
+                "delivery_date": {"kind": "weekday", "weekday": 5},
+                "delivery_time": "a las 3",
+            },
+            id="guia_con_datos_de_entrega",
+        ),
+        pytest.param("/catalogo", EMPTY_EXTRACTION, id="comando_catalogo"),
+        pytest.param("/catalogo@PedidoFacilBot", EMPTY_EXTRACTION, id="comando_en_grupo"),
+    ],
+)
+def test_a6_b_la_guia_y_catalogo_traen_el_boton(
+    telegram: TestClient, bot_api: BotApi, text: str, extraction: dict[str, object]
+) -> None:
+    # La guía (NO_ORDER_TEXT) dice «Toca "Ver catálogo"»: sin el botón, el texto mentiría.
+    _seed(telegram)
+    _use(telegram, extraction_model(extraction))
+
+    _post(telegram, text)
+
+    (message,) = [m for m in _sent(bot_api) if m["chat_id"] == CUSTOMER_CHAT]
+    kind, url = _catalog_button(message)
+    assert kind == "url"  # la URL de pruebas es http: web_app no la admite (R2)
+    (link,) = _links(telegram)
+    assert link.token_hash == hash_token(_token(url, "http://testserver"))
+    assert all("reply_markup" not in m for m in _sent(bot_api) if m["chat_id"] == OWNER_CHAT)
+
+
+def test_a6_c_un_pedido_en_el_que_nada_se_reconocio_trae_el_boton_y_el_aviso_no(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    _seed(telegram)
+    _use(telegram, _model(line_payload(None, None, 12, "una docena de empanadas")))
+
+    _post(telegram, "una docena de empanadas")
+
+    (message,) = [m for m in _sent(bot_api) if m["chat_id"] == CUSTOMER_CHAT]
+    assert "no lo encontré" in str(message["text"])
+    _catalog_button(message)
+    assert len(_links(telegram)) == 1
+    (notice,) = [m for m in _sent(bot_api) if m["chat_id"] == OWNER_CHAT]
+    assert "reply_markup" not in notice  # el botón es para el cliente, no para el dueño
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("/start", start_text(has_catalog=False), id="start"),
+        pytest.param("/loquesea", start_text(has_catalog=False), id="comando_desconocido"),
+        pytest.param("/catalogo", EMPTY_CATALOG_TEXT, id="comando_catalogo"),
+        pytest.param("hola", EMPTY_CATALOG_TEXT, id="saludo"),
+        pytest.param("dos tortas medianas", EMPTY_CATALOG_TEXT, id="pedido"),
+    ],
+)
+def test_a6_d_con_el_catalogo_vacio_ningun_mensaje_lleva_el_boton_ni_crea_enlace(
+    telegram: TestClient, bot_api: BotApi, text: str, expected: str
+) -> None:
+    # Sin _seed: el catálogo está vacío (FR-001, única excepción; caso límite «Catálogo vacío»).
+    _post(telegram, text)
+
+    (message,) = _sent(bot_api)
+    assert message["text"] == expected
+    assert "Ver catálogo" not in str(message["text"])
+    assert "reply_markup" not in message
+    assert _links(telegram) == []
+
+
+def test_a6_e_un_pedido_por_texto_libre_sigue_igual_sin_boton_ni_enlace(
+    telegram: TestClient, bot_api: BotApi
+) -> None:
+    """Regresión (FR-014): pasa con el código actual; se verifica por mutación después del verde.
+
+    Una cotización reconocida responde lo mismo que antes, sin botón, y se guarda como mensaje.
+    """
+    ref = _seed(telegram)
+    message = "dos tortas medianas y un cafe"
+    _use(
+        telegram,
+        _model(
+            line_payload(ref.torta_id, ref.mediana_id, 2, "dos tortas medianas"),
+            line_payload(ref.cafe_id, None, 1, "un cafe"),
+        ),
+    )
+
+    _post(telegram, message)
+
+    (reply,) = [m for m in _sent(bot_api) if m["chat_id"] == CUSTOMER_CHAT]
+    text = str(reply["text"])
+    assert "$ 93.500" in text
+    assert "El negocio ya recibió tu cotización y te escribirá para confirmarla." in text
+    assert "reply_markup" not in reply
+    assert _links(telegram) == []
+    quote = _stored(telegram, message)
+    assert quote.origin == QuoteOrigin.MENSAJE
+    assert quote.ai_outcome == AiOutcome.OK
+    (notice,) = _to(bot_api, OWNER_CHAT)
+    assert notice.splitlines()[0] == f"Cotización n.º {quote.number} por Telegram."
+
+
+@pytest.mark.parametrize(
+    "chat",
+    [
+        pytest.param({"id": -100200300, "type": "group"}, id="grupo"),
+        pytest.param({"id": -100200300, "type": "supergroup"}, id="supergrupo"),
+    ],
+)
+def test_a6_f_en_un_grupo_el_boton_es_url_aunque_la_url_sea_https(
+    telegram_https: TestClient, bot_api: BotApi, chat: dict[str, object]
+) -> None:
+    _seed(telegram_https)
+
+    _post_from(telegram_https, "/catalogo", chat=chat)
+
+    (message,) = _sent(bot_api)
+    assert message["chat_id"] == chat["id"]
+    kind, url = _catalog_button(message)
+    assert kind == "url"  # web_app solo existe en chats privados (R2)
+    (link,) = _links(telegram_https)
+    assert link.token_hash == hash_token(_token(url, HTTPS_BASE_URL))
+    assert link.chat_ref == str(chat["id"])
+
+
+def test_a6_g_los_logs_no_llevan_el_token_el_hash_el_chat_ni_el_usuario(
+    telegram_https: TestClient, bot_api: BotApi, app_log: pytest.LogCaptureFixture
+) -> None:
+    app_log.set_level(logging.DEBUG)
+    _seed(telegram_https)
+    chat_id = 777000222
+
+    _post_from(telegram_https, "hola", chat={"id": chat_id, "type": "private"})
+
+    (message,) = _sent(bot_api)
+    _, url = _catalog_button(message)  # el flujo corrió de verdad
+    token = _token(url, HTTPS_BASE_URL)
+    for secret in (token, hash_token(token), str(chat_id), USERNAME):
+        assert secret not in app_log.text
+
+
+@pytest.mark.parametrize("case", ["tiempo_agotado", "error_503", "ia_desactivada"])
+def test_a6_h_si_la_ia_falla_la_respuesta_trae_el_boton_y_el_aviso_no(
+    telegram: TestClient, bot_api: BotApi, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # Decisión del autor del 2026-12-24 (research R10): el catálogo funciona sin la IA (SC-003)
+    # y es lo que más le sirve al cliente mientras el dueño revisa su mensaje.
+    _seed(telegram)
+    app = telegram.app
+    assert isinstance(app, FastAPI)
+    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
+    monkeypatch.setattr(app.state, "settings", settings)
+    models = {
+        "tiempo_agotado": slow_model(1),
+        "error_503": failing_model(503),
+        "ia_desactivada": None,
+    }
+    _use(telegram, models[case])
+
+    _post(telegram, "dos tortas medianas")
+
+    (message,) = [m for m in _sent(bot_api) if m["chat_id"] == CUSTOMER_CHAT]
+    assert message["text"] == REVIEW_TEXT
+    assert "Ver catálogo" in REVIEW_TEXT
+    _catalog_button(message)
+    assert len(_links(telegram)) == 1
+    (notice,) = [m for m in _sent(bot_api) if m["chat_id"] == OWNER_CHAT]
+    assert "la IA no pudo procesarla" in str(notice["text"])
+    assert "reply_markup" not in notice
+
+
+def test_a6_i_el_webhook_envia_por_el_canal_registrado_de_telegram(
+    telegram: TestClient, bot_api: BotApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # research R3: el bot y la página envían por app.state.channel_senders, no por TelegramBot.
+    _seed(telegram)
+    app = telegram.app
+    assert isinstance(app, FastAPI)
+    recorder = RecordingSender()
+    monkeypatch.setattr(app.state, "channel_senders", {"telegram": recorder})
+    _use(telegram, _model(line_payload(None, None, 12, "una docena de empanadas")))
+
+    _post(telegram, "una docena de empanadas")
+
+    assert bot_api.requests == []  # nada salió directo por el bot
+    reply, notice = recorder.sent
+    assert reply.chat_ref == str(CUSTOMER_CHAT)
+    assert reply.private is True
+    (link,) = _links(telegram)
+    assert reply.url is not None
+    assert link.token_hash == hash_token(_token(reply.url, "http://testserver"))
+    assert notice == SentToChannel(str(OWNER_CHAT), notice.text)  # el aviso, sin botón
+    assert "Cotización n.º 1 por Telegram" in notice.text
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["con_bot", "sin_bot"])
+def test_a6_j_la_aplicacion_solo_registra_el_canal_de_telegram(
+    test_settings: Settings, enabled: bool
+) -> None:
+    from app.main import create_app  # noqa: PLC0415  (app.main crea la app al importarse)
+
+    bot_settings = (
+        {"telegram_bot_token": SecretStr(TOKEN), "telegram_webhook_secret": SecretStr(SECRET)}
+        if enabled
+        else {}
+    )
+    application = create_app(test_settings.model_copy(update=bot_settings))
+
+    senders = application.state.channel_senders
+    if enabled:
+        assert set(senders) == {"telegram"}  # nunca "whatsapp" en producción (R3)
+        assert isinstance(senders["telegram"], TelegramSender)
+    else:
+        assert senders == {}

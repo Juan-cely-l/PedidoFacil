@@ -11,6 +11,7 @@ from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, QuoteOrigi
 from app.services.quotes import quote_total
 from app.services.telegram_replies import (
     NO_ORDER_TEXT,
+    REVIEW_TEXT,
     TELEGRAM_MAX_LENGTH,
     ai_failed,
     catalog_summary_text,
@@ -151,7 +152,7 @@ BASE_URL = "https://pedidofacil.example"
 LINK = f"{BASE_URL}/cotizaciones/{QUOTE_ID}"
 # PED-101 (26/11): cierto porque el dueño recibe aviso de toda cotización, con el @usuario.
 DONE = "El negocio ya recibió tu cotización y te escribirá para confirmarla."
-REVIEW = "Recibimos tu mensaje; el dueño lo revisará."
+REVIEW = "Recibimos tu mensaje; el dueño lo revisará."  # el inicio de REVIEW_TEXT
 # FR-03: nada interno en un mensaje al cliente.
 INTERNAL = (str(QUOTE_ID), "gemini", "timeout", "provider_error", "invalid_output", "Error", "503")
 
@@ -284,7 +285,16 @@ def test_un_mensaje_sin_pedido_explica_como_pedir() -> None:
 def test_si_la_ia_no_respondio_bien_el_duenio_lo_revisara(outcome: AiOutcome) -> None:
     text = quote_reply(_quote(outcome=outcome), REPOSTERIA)
 
-    assert text == REVIEW
+    assert text == REVIEW_TEXT
+    assert text.startswith(REVIEW)
+
+
+def test_si_la_ia_falla_la_respuesta_invita_al_catalogo_sin_comandos() -> None:
+    # PED-118, decisión del autor del 2026-12-24 (research R10): el catálogo funciona sin la IA
+    # (SC-003), así que el canal adjunta el botón y el texto lo ofrece para una cotización exacta.
+    assert "Ver catálogo" in REVIEW_TEXT
+    assert "cotización exacta" in REVIEW_TEXT
+    assert COMMAND.search(REVIEW_TEXT) is None
 
 
 CASES = {
@@ -466,4 +476,4 @@ def test_ai_failed_solo_es_verdadero_si_la_ia_se_consulto_y_no_respondio(
 
 
 def test_una_cotizacion_del_catalogo_nunca_responde_que_el_duenio_revisara() -> None:
-    assert quote_reply(_catalog_quote(), REPOSTERIA) != REVIEW
+    assert not quote_reply(_catalog_quote(), REPOSTERIA).startswith(REVIEW)

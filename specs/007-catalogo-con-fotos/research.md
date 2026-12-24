@@ -334,6 +334,14 @@ dejan de mencionar `/catalogo`. El botón no es parte del texto: lo agrega el ad
   escríbeme los productos y las cantidades.»
 - **`/catalogo` y la respuesta a un pedido que no se reconoció**: llevan el botón.
 - **Catálogo vacío**: no lleva botón ni lo menciona.
+- **La IA falla** (tiempo agotado, error del proveedor, salida inválida o IA desactivada): la
+  respuesta («Recibimos tu mensaje; el dueño lo revisará.») también lleva el botón, y el texto
+  invita a elegir en el catálogo para tener una cotización exacta. Decisión del autor del
+  2026-12-24. **Motivo**: el catálogo funciona sin la IA (SC-003), así que es lo que más le sirve
+  al cliente en ese momento: no tiene que esperar a que el dueño revise el mensaje. El aviso al
+  dueño no lleva botón.
+- **Una cotización reconocida** (texto libre, FR-014): responde igual que antes, sin botón y sin
+  emitir un enlace. Decisión del autor del 2026-12-24.
 
 El canal decide si adjunta el botón según una marca que devuelve la función pura de respuestas, y
 no por su cuenta.

@@ -164,12 +164,17 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   - (d) **con el catálogo vacío**, ningún mensaje lleva el botón ni se crea un enlace;
   - (e) **(regresión)** un pedido por texto libre sigue funcionando igual (FR-014);
   - (f) en un grupo, el botón es `url`;
-  - (g) los logs no llevan el token ni el chat.
+  - (g) los logs no llevan el token ni el chat;
+  - (h) con la IA caída, la respuesta («Recibimos tu mensaje…», que ahora invita al catálogo para una cotización exacta) trae el botón y el aviso al dueño no (decisión del autor del 2026-12-24, research R10);
+  - (i) el webhook envía por `app.state.channel_senders["telegram"]` (un `RecordingSender` inyectado recibe la respuesta y el aviso, y el bot nada);
+  - (j) `create_app` registra solo `"telegram"` con el bot configurado, y nada sin él.
 
-  Fallo esperado: no hay `reply_markup` y no se crea el enlace.
+  Decisiones del autor del 2026-12-24: una cotización reconocida responde sin botón ni enlace, y la guía con datos de entrega lleva el botón. `channel_senders` se crea en este ciclo (antes en A7); las pruebas inyectan el bot simulado como hoy, envuelto en un `TelegramSender`.
+
+  Fallo esperado: no hay `reply_markup`, no se crea el enlace, `REVIEW_TEXT` no menciona el catálogo y `channel_senders` no existe.
 - [ ] T022 [US1] ⛔ ALTO del rojo A6. Commit.
 - [ ] T023 [US1] Verde en `app/routers/telegram.py`: emitir el enlace con `issue_link` y enviar con `channel_senders["telegram"]`. Commit.
-- [ ] T024 [US1] Mutación de (e). Evidencia y commit.
+- [ ] T024 [US1] Mutación de (e) y de los tres casos de (d) que pasan sin código nuevo (`/catalogo`, saludo y pedido con el catálogo vacío). Evidencia y commit.
 
 ### Ciclo A7: las páginas del catálogo (escenarios 2 a 10, casos límite, SC-004, SC-005, FR-021)
 
