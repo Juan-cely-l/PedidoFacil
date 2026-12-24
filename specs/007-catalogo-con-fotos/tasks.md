@@ -296,7 +296,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
   | SC-006 | C (30 fotos) | — |
   | SC-007 | Manual, con las 5 personas de SC-001: **no cubierto aún** | `quickstart.md` |
   | Largos en PostgreSQL | `test_el_recorrido_completo_con_los_valores_mas_largos_se_guarda_en_postgresql`; `test_el_id_de_chat_mas_largo_de_telegram_cabe_en_chat_ref` | `tests/integration/test_catalog_journey_postgres.py`, `tests/unit/test_catalog_links.py` |
-- [ ] T036 `git push -u origin feature/PED-118-catalogo-con-fotos`, mostrar `git log origin/main..HEAD --oneline` y pausar Kindex. Sin PR: lo abre el autor.
+- [x] T036 `git push -u origin feature/PED-118-catalogo-con-fotos`, mostrar `git log origin/main..HEAD --oneline` y pausar Kindex. Sin PR: lo abre el autor.
 
 ---
 
