@@ -866,6 +866,13 @@ class _OrderedSender(RecordingSender):
 def test_el_resumen_y_el_aviso_salen_despues_del_commit_y_de_la_respuesta(
     page_app: FastAPI, order_token: str, ref: ReferenceCatalog
 ) -> None:
+    """Decisión del autor del 2026-12-24: la página no espera al canal.
+
+    Sensibilidad verificada por mutación el 2026-12-24: enviando antes de responder
+    (`anyio.from_thread.run(_deliver, …)` en lugar de `background.add_task(_deliver, …)` en
+    `place_order`), falla con `AssertionError: assert ['envío 555 c...f5oiE/pedido'] ==
+    ['respuesta P... guardada(s)']`, mientras la prueba de los escenarios 6 y 7 sigue pasando.
+    """
     events: list[str] = []
     page_app.state.channel_senders = {"telegram": _OrderedSender(page_app, events)}
     with TestClient(_ResponseOrder(page_app, events)) as client, time_machine.travel(NOW):
@@ -1216,6 +1223,13 @@ def test_una_fecha_de_entrega_anterior_a_hoy_en_colombia_queda_por_confirmar(  #
     date: str,
     needs_review: bool,
 ) -> None:
+    """`ayer` tuvo rojo natural; `hoy_en_colombia` y `maniana` pasan con la marca en `False` por
+    defecto. Sensibilidad verificada por mutación el 2026-12-24 en `_is_past`:
+
+    - con la fecha de UTC (`now.astimezone(datetime.UTC).date()`), `hoy_en_colombia` falla con
+      `AssertionError: assert True is False`;
+    - marcando toda fecha (`return date is not None`), `maniana` falla con el mismo error.
+    """
     with time_machine.travel(COLOMBIA_NIGHT, tick=False):
         form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
         form |= {"delivery_mode": ["recoger"], "delivery_date": [date]}
@@ -1226,3 +1240,52 @@ def test_una_fecha_de_entrega_anterior_a_hoy_en_colombia_queda_por_confirmar(  #
     (quote,) = _quotes(page_app)
     assert quote.delivery_date == datetime.date.fromisoformat(date)
     assert quote.delivery_date_needs_review is needs_review
+
+
+# Regresiones de A7b: pasan con el código del verde; su sensibilidad se verifica por mutación.
+
+
+@pytest.mark.parametrize("case", ["vencido", "inventado", "mal_formado"])
+def test_el_resumen_y_pedir_con_un_enlace_que_no_sirve_responden_el_mismo_404(
+    public: TestClient, page_app: FastAPI, order_token: str, ref: ReferenceCatalog, case: str
+) -> None:
+    """Regresión: pasa con el código del verde de A7b.
+
+    Sensibilidad verificada por mutación el 2026-12-24: sin `if link is None: return
+    _invalid(request)` en `order_summary`, y por separado en `place_order`, falla con
+    `AttributeError: 'NoneType' object has no attribute 'channel'`.
+    """
+    cafe = _key(ref.cafe_id)
+    token = {"vencido": order_token, "inventado": "A" * 43, "mal_formado": "x"}[case]
+    form = {"s": [f"{cafe}x1"], "seen_total": ["3500"], "order_key": ["k" * 43]}
+
+    with time_machine.travel(NOW + LINK_LIFETIME, tick=False):
+        responses = [_summary(public, token, f"{cafe}x1"), _place(public, token, form)]
+
+    for response in responses:
+        assert response.status_code == 404
+        assert INVALID_LINK_TEXT in _dom(response.text).text()
+    assert _quotes(page_app) == []
+
+
+def test_sin_chat_del_duenio_el_cliente_recibe_su_resumen_y_no_se_avisa_a_nadie_mas(  # noqa: PLR0913, PLR0917  (fixtures)
+    public: TestClient,
+    page_app: FastAPI,
+    order_token: str,
+    ref: ReferenceCatalog,
+    recorder: RecordingSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regresión: pasa con el código del verde de A7b.
+
+    Sensibilidad verificada por mutación el 2026-12-24: con `if notice is not None:` en `_deliver`
+    (sin comprobar el chat del dueño), falla con `AssertionError: assert ['555', 'None'] ==
+    ['555']`.
+    """
+    settings = page_app.state.settings.model_copy(update={"owner_telegram_chat_id": None})
+    monkeypatch.setattr(page_app.state, "settings", settings)
+    form = _form_for(public, order_token, f"{_key(ref.cafe_id)}x1")
+
+    assert _place(public, order_token, form).status_code == 303
+
+    assert [m.chat_ref for m in recorder.sent] == [CUSTOMER_CHAT]
