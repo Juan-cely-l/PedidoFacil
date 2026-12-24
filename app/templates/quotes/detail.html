@@ -4,6 +4,7 @@
 <hgroup>
   <h1>Cotización n.º {{ quote.number }}</h1>
   <p>{{ quote.status | capitalize }} · creada el {{ quote.created_at | colombia }}</p>
+  {% if quote.origin == "catalogo" %}<p>Llegó por el catálogo</p>{% endif %}
   {% if pending %}<p><mark>Incompleta: {{ pending }} línea(s) por revisar</mark></p>{% endif %}
 </hgroup>
 {% if notice %}<p role="status"><mark>{{ notice }}</mark></p>{% endif %}

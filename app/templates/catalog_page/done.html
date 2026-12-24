@@ -1,0 +1,10 @@
+{% extends "catalog_page/layout.html" %}
+{% block title %}Tu cotización{% endblock %}
+{% block content %}
+<style>.resumen { white-space: pre-line; }</style>
+{#- El mismo texto que llegó al chat (SC-004). -#}
+<article>
+  <p class="resumen">{{ summary }}</p>
+</article>
+<p>Ya puedes volver al chat.</p>
+{% endblock %}

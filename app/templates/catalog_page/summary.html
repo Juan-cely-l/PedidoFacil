@@ -1,0 +1,47 @@
+{% extends "catalog_page/layout.html" %}
+{% block title %}Tu pedido{% endblock %}
+{% block content %}
+<style>
+  /* FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JavaScript. */
+  #entrega-datos { display: none; }
+  #pedido:has(input[name="delivery_mode"]:checked) #entrega-datos { display: block; }
+  .resumen-linea { display: flex; justify-content: space-between; gap: .5rem; }
+</style>
+<header>
+  <h1>Revisa tu pedido</h1>
+</header>
+{% if alert %}
+<p role="alert"><span aria-hidden="true">⚠️</span> {{ alert }}</p>
+{% endif %}
+<form id="pedido" method="post" action="/pedir/{{ token }}/pedido">
+  {% for value in values %}<input type="hidden" name="s" value="{{ value }}">{% endfor %}
+  <input type="hidden" name="seen_total" value="{{ priced.total }}">
+  <input type="hidden" name="order_key" value="{{ order_key }}">
+  {% for line in priced.lines %}
+  <div class="resumen-linea">
+    <div>{{ line.label }}<br><small>{{ line.quantity }} x {{ line.unit_price|cop }}</small></div>
+    <div>{{ line.subtotal|cop }}</div>
+  </div>
+  {% endfor %}
+  <p class="resumen-linea"><strong>Total</strong><strong>{{ priced.total|cop }}</strong></p>
+  <fieldset>
+    <legend>¿Cómo lo recibes?</legend>
+    <small>Si no sabes todavía, déjalo así y lo cuadras con el negocio.</small>
+    <label><input type="radio" name="delivery_mode" value="domicilio"
+                  {% if delivery.mode == "domicilio" %}checked{% endif %}> Domicilio</label>
+    <label><input type="radio" name="delivery_mode" value="recoger"
+                  {% if delivery.mode == "recoger" %}checked{% endif %}> Lo recojo</label>
+  </fieldset>
+  <div id="entrega-datos">
+    <label for="delivery_address">Dirección (si es a domicilio)</label>
+    <input id="delivery_address" name="delivery_address" maxlength="200"
+           autocomplete="street-address" value="{{ delivery.address }}">
+    <label for="delivery_date">¿Para qué día?</label>
+    <input id="delivery_date" name="delivery_date" type="date" value="{{ delivery.date }}">
+  </div>
+</form>
+<p><a href="{{ catalog_url }}">Seguir eligiendo</a></p>
+<footer class="barra" id="barra">
+  <button type="submit" form="pedido" data-principal>Pedir cotización</button>
+</footer>
+{% endblock %}

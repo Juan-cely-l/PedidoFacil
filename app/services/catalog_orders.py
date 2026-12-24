@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, replace
 from itertools import groupby
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
@@ -37,6 +38,9 @@ from app.services import catalog
 logger = logging.getLogger("pedidofacil.catalog_orders")
 
 MAX_ITEMS = MAX_LINES  # FR-008: hasta 30 ítems distintos
+# «Hoy» para la fecha de entrega es el día en Colombia, como en la regla de la IA. Sin depender de
+# `app.templating`, que carga la capa web.
+_COLOMBIA = ZoneInfo("America/Bogota")
 UNAVAILABLE_FALLBACK = "Un producto que ya no está disponible"
 # «producto» o «producto:variante», «x» y la cantidad. [0-9] y no \d, que acepta dígitos no latinos.
 _SELECTED = re.compile(r"(?P<key>[0-9]+(?::[0-9]+)?)x(?P<quantity>[0-9]+)")
@@ -411,6 +415,8 @@ def _new_quote(  # noqa: PLR0913  (todo por nombre)
         order_key=order_key,
         catalog_link_id=link.id,
         delivery_date=delivery.parsed_date,
+        # Una fecha anterior a hoy queda por confirmar, como `resolve_delivery_date` para la IA.
+        delivery_date_needs_review=_is_past(delivery.parsed_date, now),
         delivery_time=delivery.parsed_time,
         delivery_mode=delivery.parsed_mode,
         delivery_address=delivery.parsed_address,
@@ -420,6 +426,26 @@ def _new_quote(  # noqa: PLR0913  (todo por nombre)
             for position, line in enumerate(priced.lines, start=1)
         ],
     )
+
+
+def _is_past(date: datetime.date | None, now: datetime.datetime) -> bool:
+    """La fecha ya pasó en Colombia: el cliente pudo equivocarse y el dueño la confirma."""
+    return date is not None and date < now.astimezone(_COLOMBIA).date()
+
+
+def find_placed_quote(
+    session: Session, link: CatalogLink, order_key: str, *, business_id: int
+) -> Quote | None:
+    """La cotización que guardó este enlace con ese `order_key`, o None (research R5).
+
+    Un `order_key` de otro enlace o inventado da None: la confirmación no revela cotizaciones
+    ajenas. `business_id` va por nombre, como en todo servicio desde PED-112: la cotización tiene
+    que ser de ese negocio y de este enlace.
+    """
+    quote = quote_repository.find_quote_by_order_key(session, order_key, business_id=business_id)
+    if quote is None or quote.catalog_link_id != link.id:
+        return None
+    return quote
 
 
 def _line_fields(line: PricedLine, *, business_id: int, position: int) -> dict[str, Any]:
@@ -451,6 +477,7 @@ __all__ = [
     "PricedLine",
     "PricedSelection",
     "SelectedItem",
+    "find_placed_quote",
     "parse_selection",
     "place_catalog_order",
     "price_selection",
