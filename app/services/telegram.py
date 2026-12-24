@@ -18,7 +18,12 @@ class TelegramBot:
         self._token = token
         self._transport = transport
 
-    async def send_message(self, chat_id: int, text: str) -> None:
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: dict[str, object] | None = None,  # noqa: ARG002  (rojo de A5; lo usa el verde)
+    ) -> None:
         """Envía `text` al chat `chat_id`, en texto plano (sin `parse_mode`, D6)."""
         async with httpx2.AsyncClient(
             base_url=API_URL, transport=self._transport, timeout=_TIMEOUT_SECONDS

@@ -49,7 +49,7 @@ def catalog_text(items: list[QuotableItem]) -> str:
     return "\n\n".join(blocks)
 
 
-def start_text() -> str:
+def start_text(*, has_catalog: bool = True) -> str:  # noqa: ARG001  (rojo de A5)
     """Saludo: qué escribir y cómo pedir el catálogo."""
     return (
         "¡Hola! Escríbeme lo que quieres pedir, con las cantidades, y te envío la cotización "
@@ -78,6 +78,17 @@ def split_messages(text: str, limit: int = TELEGRAM_MAX_LENGTH) -> list[str]:
     if current is not None:
         parts.append(current)
     return parts
+
+
+def ai_failed(quote: Quote) -> bool:
+    """`True` si la IA se consultó y no respondió bien; una cotización del catálogo no la consulta
+    (PED-118, research R7)."""
+    raise NotImplementedError
+
+
+def catalog_summary_text(quote: Quote) -> str:
+    """El resumen de una cotización del catálogo: el mismo en el chat y en la página (SC-004)."""
+    raise NotImplementedError
 
 
 def quote_reply(quote: Quote, items: list[QuotableItem]) -> str:
@@ -124,7 +135,13 @@ def _pending_line(line: QuoteLine, items: list[QuotableItem]) -> str:
     return f"{quoted}: no lo encontré."
 
 
-def owner_notice(quote: Quote, base_url: str, *, customer_username: str | None) -> str | None:
+def owner_notice(
+    quote: Quote,
+    base_url: str,
+    *,
+    customer_username: str | None,
+    channel_label: str = "Telegram",  # noqa: ARG001  (rojo de A5; lo usa el verde)
+) -> str | None:
     """El aviso al dueño de toda cotización, con el motivo si hay algo que revisar (D7).
 
     Sin líneas pero con datos de entrega (PED-117, escenario 5), avisa con ese motivo. `None`

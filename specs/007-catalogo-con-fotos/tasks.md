@@ -132,7 +132,7 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A5: textos, botón y canales (FR-001, FR-020, R2, R3, R10)
 
-- [ ] T017 [US1] Cambiar las 4 pruebas existentes que exigen `/catalogo` y contradicen FR-001, como aprobó el autor el 2026-12-23: `tests/unit/test_telegram_replies.py:89` y `:261` afirman que el texto no tiene ningún comando (`re.search(r"/\w+", text) is None`); `tests/integration/test_telegram_webhook.py:235` y `:357` afirman además el botón «Ver catálogo» en `reply_markup`. No se usa «no contiene /». Van en el rojo de A5.
+- [ ] T017 [US1] Cambiar las 4 pruebas existentes que exigen `/catalogo` y contradicen FR-001, como aprobó el autor el 2026-12-23: `tests/unit/test_telegram_replies.py:89` y `:261` afirman que el texto no tiene ningún comando (`re.search(r"/\w+", text) is None`); `tests/integration/test_telegram_webhook.py:235` y `:357` afirman además el botón «Ver catálogo» en `reply_markup`. No se usa «no contiene /». Las dos de respuestas van en el rojo de A5; las dos del webhook, en el rojo de A6, porque el botón lo agrega el adaptador y en A5 seguirían en rojo después del verde.
 - [ ] T018 [US1] Rojo. En `tests/unit/test_telegram_replies.py`:
   - (a) `start_text(has_catalog=True)` y `NO_ORDER_TEXT` no contienen «/» y mencionan «Ver catálogo»;
   - (b) `start_text(has_catalog=False)` no menciona el botón;
