@@ -34,10 +34,21 @@ class TelegramSender:
 
     async def send_text(self, chat_ref: str, text: str) -> None:
         """Envía un texto al chat de Telegram."""
-        raise NotImplementedError
+        await self._bot.send_message(int(chat_ref), text)
 
     async def send_with_catalog_button(
         self, chat_ref: str, text: str, url: str, *, private: bool
     ) -> None:
-        """Envía un texto con el botón «Ver catálogo»."""
-        raise NotImplementedError
+        """Envía un texto con el botón «Ver catálogo».
+
+        `web_app` está «Available only in private chats between a user and the bot» y su URL debe
+        ser «An HTTPS URL»; `url` admite «HTTP or tg:// URL»
+        (https://core.telegram.org/bots/api, consultado el 2026-12-23).
+        """
+        opens = (
+            {"web_app": {"url": url}} if private and url.startswith("https://") else {"url": url}
+        )
+        button = {"text": CATALOG_BUTTON_TEXT, **opens}
+        await self._bot.send_message(
+            int(chat_ref), text, reply_markup={"inline_keyboard": [[button]]}
+        )

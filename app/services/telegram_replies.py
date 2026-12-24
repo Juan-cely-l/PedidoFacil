@@ -18,9 +18,10 @@ REVIEW_TEXT = "Recibimos tu mensaje; el dueño lo revisará."
 # Cierto desde PED-101 (26/11): el dueño recibe aviso de toda cotización, con el @usuario.
 DONE_TEXT = "El negocio ya recibió tu cotización y te escribirá para confirmarla."
 SEPARATOR = "—" * 16
+# Sin comandos (PED-118, FR-001): el botón «Ver catálogo» lo agrega el canal.
 NO_ORDER_TEXT = (
-    "No encontré un pedido en tu mensaje. Escríbeme los productos y las cantidades, "
-    "o escribe /catalogo para ver lo que tenemos."
+    "No encontré un pedido en tu mensaje. Toca «Ver catálogo» para elegir, "
+    "o escríbeme los productos y las cantidades."
 )
 
 
@@ -49,11 +50,20 @@ def catalog_text(items: list[QuotableItem]) -> str:
     return "\n\n".join(blocks)
 
 
-def start_text(*, has_catalog: bool = True) -> str:  # noqa: ARG001  (rojo de A5)
-    """Saludo: qué escribir y cómo pedir el catálogo."""
+def start_text(*, has_catalog: bool = True) -> str:
+    """Saludo, sin comandos (PED-118, FR-001).
+
+    Con catálogo ofrece el botón «Ver catálogo», que agrega el canal; con el catálogo vacío no lo
+    menciona, porque el canal no lo envía.
+    """
+    if not has_catalog:
+        return (
+            "¡Hola! Escríbeme lo que quieres pedir, con las cantidades, y te envío la cotización "
+            "con nuestros precios."
+        )
     return (
-        "¡Hola! Escríbeme lo que quieres pedir, con las cantidades, y te envío la cotización "
-        "con nuestros precios. Para ver los productos disponibles, escribe /catalogo."
+        "¡Hola! Toca «Ver catálogo» para elegir tus productos, o escríbeme lo que quieres pedir, "
+        "con las cantidades, y te envío la cotización con nuestros precios."
     )
 
 
@@ -83,12 +93,21 @@ def split_messages(text: str, limit: int = TELEGRAM_MAX_LENGTH) -> list[str]:
 def ai_failed(quote: Quote) -> bool:
     """`True` si la IA se consultó y no respondió bien; una cotización del catálogo no la consulta
     (PED-118, research R7)."""
-    raise NotImplementedError
+    return quote.ai_outcome not in {AiOutcome.OK, AiOutcome.NOT_USED}
 
 
 def catalog_summary_text(quote: Quote) -> str:
-    """El resumen de una cotización del catálogo: el mismo en el chat y en la página (SC-004)."""
-    raise NotImplementedError
+    """El resumen de una cotización del catálogo: el mismo en el chat y en la página (SC-004).
+
+    Todas sus líneas están listas (SC-002) y los montos salen de la cotización guardada, que los
+    tomó del catálogo vigente: nunca del formulario ni de la IA.
+    """
+    lines = ["Tu cotización", SEPARATOR]
+    for line in quote.lines:
+        subtotal = pesos(line_subtotal(line) or 0)
+        lines.append(f"• {line.label}")
+        lines.append(f"   {line.quantity} x {pesos(line.unit_price or 0)} = {subtotal}")
+    return "\n\n".join(["\n".join(lines), f"Total: {pesos(quote_total(quote))}", DONE_TEXT])
 
 
 def quote_reply(quote: Quote, items: list[QuotableItem]) -> str:
@@ -97,7 +116,7 @@ def quote_reply(quote: Quote, items: list[QuotableItem]) -> str:
     Los montos salen del `Quote` guardado, que los tomó del catálogo; nunca de la IA ni del
     mensaje (principio V). No lleva ids, nombres de modelos ni errores (FR-03).
     """
-    if quote.ai_outcome != AiOutcome.OK:
+    if ai_failed(quote):
         return REVIEW_TEXT
     if not quote.lines:
         return NO_ORDER_TEXT
@@ -140,7 +159,7 @@ def owner_notice(
     base_url: str,
     *,
     customer_username: str | None,
-    channel_label: str = "Telegram",  # noqa: ARG001  (rojo de A5; lo usa el verde)
+    channel_label: str = "Telegram",
 ) -> str | None:
     """El aviso al dueño de toda cotización, con el motivo si hay algo que revisar (D7).
 
@@ -152,7 +171,8 @@ def owner_notice(
     dice. Es un mensaje privado al dueño: ese dato nunca va a los logs (principio VI).
     """
     link = f"{base_url}/cotizaciones/{quote.number}"
-    if quote.ai_outcome != AiOutcome.OK:
+    # Una cotización del catálogo no consultó la IA: nunca se dice que falló (PED-118, R7).
+    if ai_failed(quote):
         reason = ": la IA no pudo procesarla"
     elif not quote.lines:
         if not has_delivery_data(quote):
@@ -165,6 +185,7 @@ def owner_notice(
     contact = (
         f"Cliente: @{customer_username}"
         if customer_username
-        else "El cliente no tiene usuario de Telegram."
+        else f"El cliente no tiene usuario de {channel_label}."
     )
-    return f"Cotización n.º {quote.number} por Telegram{reason}.\n{contact}\nRevísala: {link}"
+    heading = f"Cotización n.º {quote.number} por {channel_label}{reason}."
+    return f"{heading}\n{contact}\nRevísala: {link}"
