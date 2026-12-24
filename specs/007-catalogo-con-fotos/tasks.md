@@ -179,6 +179,12 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 ### Ciclo A7: las páginas del catálogo (escenarios 2 a 10, casos límite, SC-004, SC-005, FR-021)
 
+**Partido en tres sub-ciclos** (decisión del autor del 2026-12-24), cada uno con su rojo, su alto, su verde y sus mutaciones. La referencia visual es el prototipo que aprobó el autor (fuera del repositorio): dos pantallas, barra inferior con un único botón principal, tarjetas con «Agregar» y los botones de cantidad, y guayaba solo en lo que se toca. Si choca con la especificación, gana la especificación.
+
+- **A7a** (`tests/integration/test_catalog_page.py`, más `PUBLIC_PREFIXES` en `test_route_protection.py`): `GET /pedir/{token}`; enlace vigente, vencido, inventado y mal formado (l); selección en la dirección; HTMX (w); escenarios 2, 3, 4, 9 y 10 (a, b, c, la parte de (g) que recarga y la de (h) que deshabilita «Ver pedido»); límite de 30 (y); FR-021 (p).
+- **A7b**: resumen y pedido: (d), (e), (f), «Seguir eligiendo» de (g), `GET /pedido` sin selección de (h), (i), (j), (k), (n), (o), (v), (x) y T025b.
+- **A7c**: (q), (r), (s), (m), (t) y FR-002 de punta a punta.
+
 - [ ] T025 [US1] **← siguiente.** Rojo: `PUBLIC_PREFIXES` en `app/security.py`, y el esqueleto de `app/routers/catalog_page.py` y de sus plantillas. Pruebas en `tests/integration/test_catalog_page.py`:
   - (a) escenario 2: «Agregar» deja cantidad 1, con «+», «−» y «Quitar»;
   - (b) escenario 3: cada presentación con su precio y su «Agregar», y el producto sin botón;

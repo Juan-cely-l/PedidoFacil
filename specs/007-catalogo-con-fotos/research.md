@@ -155,12 +155,25 @@ HTMX y sin JavaScript propio:
 
 - **Formato**: la selección viaja en la consulta, como `?s=12x2&s=7:3x1` (`producto[:variante]` ×
   cantidad).
-- **Botones**: «Agregar», «+», «−» y «Quitar» son formularios `GET` con `hx-get`, `hx-push-url` y
-  `hx-target`. Con HTMX, la respuesta trae solo la zona afectada (la tarjeta del producto y la
-  barra con la cantidad y el total, la segunda con `hx-swap-oob`) y la dirección del navegador se
-  actualiza, así que la selección sigue en la dirección sin recargar la página. Sin HTMX (o si no
-  carga), el mismo formulario `GET` devuelve la página entera con un ancla al producto
-  (`#p-{id}`). La ruta distingue los dos casos por la cabecera `HX-Request`.
+- **Botones** (corrección aprobada por el autor el 2026-12-24): hay **un solo formulario**
+  `GET`, `<form id="seleccion">`, dentro de la barra, con la selección actual en campos ocultos
+  `s`. «Agregar», «+», «−» y «Quitar» son botones de ese formulario (`form="seleccion"`) que
+  envían una operación: `op=mas:<ítem>` («Agregar» y «+»), `op=menos:<ítem>` y
+  `op=quitar:<ítem>`. El servidor aplica la operación a la selección.
+  - **Con HTMX**: cada botón lleva `hx-get`, `hx-include="#seleccion"`, `hx-target="#p-{id}"`,
+    `hx-swap="outerHTML"` y `hx-push-url="true"`. La respuesta trae la tarjeta del producto y la
+    barra (`hx-swap-oob`), que trae el formulario con la selección nueva. La dirección canónica,
+    sin `op`, va en la cabecera `HX-Push-Url`.
+  - **Sin HTMX** (o si no carga): el botón envía el formulario a su `formaction`, que lleva el
+    ancla `#p-{id}`, y la ruta responde 303 a la dirección canónica con el ancla. Así, recargar
+    no repite el toque.
+  - La ruta distingue los dos casos por la cabecera `HX-Request`.
+  - **Por qué no un formulario por botón con la selección ya calculada** (la propuesta
+    anterior): con HTMX solo se reemplazan una tarjeta y la barra, así que los formularios de las
+    demás tarjetas quedarían con la selección vieja y el siguiente toque la perdería.
+- **Límite de 30 ítems** (FR-008): con 30 ítems distintos, el «Agregar» de un ítem nuevo queda
+  deshabilitado y sin `name`, y la página dice por qué con `role="alert"`. Si aun así llega la
+  operación, no cambia la selección.
 - **HTMX**: se carga desde el CDN con integridad (SRI), como Pico.css. La web ya lo tiene en su
   stack (CLAUDE.md, principio IV) aunque hoy no lo cargue. No hay JavaScript propio.
 - **«Ver pedido»**: lleva la misma consulta a `/pedir/{token}/pedido`. «Seguir eligiendo» vuelve

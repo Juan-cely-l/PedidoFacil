@@ -8,10 +8,19 @@ el prefijo público `/pedir/` (R8).
 
 | Método y ruta | Responde |
 |---|---|
-| `GET /pedir/{token}?s=…` | Con `HX-Request`, solo la tarjeta del producto tocado y la barra (`hx-swap-oob`); sin esa cabecera, la página entera con el ancla `#p-{id}`. El catálogo: productos y presentaciones con su precio y un botón «Agregar» cada uno; la barra fija con la cantidad, el total y «Ver pedido» (deshabilitado si no hay nada elegido) |
+| `GET /pedir/{token}?s=…` | El catálogo: productos y presentaciones con su precio y un botón «Agregar» cada uno; la barra fija con la cantidad, el total, «Ver pedido» (deshabilitado si no hay nada elegido) y el formulario `#seleccion` |
+| `GET /pedir/{token}?s=…&op=…` | Aplica la operación (`mas`, `menos` o `quitar` y el ítem) a la selección. Con `HX-Request`: 200 con la tarjeta del producto (`#p-{id}`) y la barra (`hx-swap-oob`), y la dirección canónica en `HX-Push-Url`. Sin esa cabecera: 303 a la dirección canónica, sin `op`, con el ancla `#p-{id}` |
 | `GET /pedir/{token}/pedido?s=…` | El resumen: líneas, total, entrega opcional, «Pedir cotización», «Seguir eligiendo» y los campos ocultos `seen_total` y `order_key`. Sin selección, `303` al catálogo |
 | `POST /pedir/{token}/pedido` | Llama a `place_catalog_order`. Si se guardó o ya existía, `303` a `/pedir/{token}/listo/{order_key}`. En cualquier otro caso, el resumen otra vez con su mensaje (`409` si el precio cambió, `422` si hay ítems no disponibles o la selección está vacía, `429` si se llegó al límite) |
 | `GET /pedir/{token}/listo/{order_key}` | Pública. 200 con el resumen de la cotización guardada, con el mismo texto que llegó al chat, si el `order_key` es de una cotización de este enlace; 404 con la página de enlace no válido si es ajeno o inventado. Al vencer el enlace, el mismo 404 |
+
+**Selección** (research R4): `s=<producto>[:<variante>]x<cantidad>`, repetible, en el orden de
+elección. La dirección canónica solo lleva `s`. Una operación inválida, de un ítem que no es del
+negocio o que pasaría de 30 ítems distintos no cambia la selección; la cantidad no pasa de 999.
+Los `s` que no son del negocio, o que no se entienden, no se muestran ni cuentan (FR-021).
+
+**Identificadores que usan las pruebas**: la tarjeta de cada producto es `#p-{producto}`, la barra
+es `#barra`, su botón principal lleva `data-principal`, y el formulario es `#seleccion`.
 
 **Enlace vencido, inexistente o con un formato inválido**: siempre `404` con la misma página, «Este
 enlace ya no sirve. Vuelve al chat y escríbenos para recibir uno nuevo.» No revela si el enlace
