@@ -67,16 +67,20 @@ válido.
 
 | Columna | Tipo | Reglas |
 |---|---|---|
-| `id`, `business_id` | | Como arriba |
-| `name` | `VARCHAR(50)`, NOT NULL | Obligatorio (FR-019) |
-| `name_key` | `VARCHAR(50)`, NOT NULL | `normalize_key(name)`; `UNIQUE (business_id, name_key)` (escenario 6) |
-| `position` | entero, NOT NULL | Orden que elige el dueño |
+| `id`, `business_id` | | Como arriba, con `UNIQUE (id, business_id)` como destino de la llave compuesta de `product` |
+| `name` | `VARCHAR(50)`, NOT NULL | Obligatorio y sin espacios sobrantes (FR-019) |
+| `name_key` | `VARCHAR(50)`, NOT NULL | `normalize_key(name)`, que también debe caber en 50 (`casefold()` puede alargarla); `UNIQUE (business_id, name_key)` (escenario 6) |
+| `position` | entero, NOT NULL | Orden que elige el dueño: 1…n sin huecos dentro del negocio. Sin `UNIQUE`: «Subir» y «Bajar» intercambian dos posiciones en una transacción (research R13) |
+
+Como máximo 20 secciones por negocio (FR-019), comprobado en el servicio.
 
 ### `product` (cambia)
 
 - **`section_id`**: entero, nulo.
 - **Llave compuesta**: FK `(section_id, business_id)` → `catalog_section (id, business_id)`. Al
-  borrar una sección, sus productos pasan a `NULL` por código (escenario 5).
+  borrar una sección, sus productos pasan a `NULL` por código (escenario 5): `ON DELETE SET NULL`
+  pondría en `NULL` también `business_id` (research R13). Con `section_id` nulo la llave no se
+  comprueba, así que un producto sin sección siempre es válido.
 
 ## Parte C
 

@@ -100,7 +100,14 @@ app/
 ├── routers/telegram.py            # A: emite el enlace y adjunta el botón
 ├── routers/quotes.py              # A: «Llegó por el catálogo»
 ├── templates/catalog_page/        # A (nuevo): catalog.html, order.html, done.html, invalid.html
-├── models/section.py …            # B
+├── models/section.py              # B (nuevo): CatalogSection y SectionInput
+├── models/catalog.py              # B: Product.section_id con la llave compuesta
+├── repositories/sections.py       # B (nuevo)
+├── services/sections.py           # B (nuevo): crear, renombrar, ordenar, eliminar y asignar
+├── services/catalog_orders.py     # B: catalog_view agrupa por sección
+├── routers/sections.py            # B (nuevo): /secciones… (del dueño)
+├── routers/catalog.py             # B: /productos/{id}/seccion
+├── templates/sections/            # B (nuevo), con los estilos de las páginas de productos
 └── models/photo.py …              # C
 migrations/versions/               # A, B y C: una migración por parte
 
