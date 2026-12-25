@@ -7,10 +7,11 @@ estar en una sección de su mismo negocio.
 """
 
 from pydantic import BaseModel, field_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
-from app.models.catalog import normalize_key
+from app.models.catalog import clean_text, normalize_key
 
 SECTION_NAME_MAX_LENGTH = 50  # FR-019
 MAX_SECTIONS_PER_BUSINESS = 20  # FR-019, aprobado por el autor el 2026-12-25
@@ -50,7 +51,14 @@ class SectionInput(BaseModel):
     @field_validator("name")
     @classmethod
     def _validate_name(cls, value: str) -> str:
-        raise NotImplementedError
+        name = clean_text(value)
+        if not name:
+            raise PydanticCustomError("name_required", SECTION_NAME_REQUIRED_MESSAGE)
+        # La clave también debe caber en su columna: casefold() puede alargarla.
+        too_long = max(len(name), len(normalize_key(name))) > SECTION_NAME_MAX_LENGTH
+        if too_long:
+            raise PydanticCustomError("name_too_long", SECTION_NAME_TOO_LONG_MESSAGE)
+        return name
 
     @property
     def name_key(self) -> str:
