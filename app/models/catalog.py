@@ -88,6 +88,13 @@ class Product(SQLModel, table=True):
         ),
         # Destino de las llaves compuestas: variantes y líneas solo de este negocio (FR-003).
         UniqueConstraint("id", "business_id", name="uq_product_id_business"),
+        # PED-118, parte B: solo una sección del mismo negocio. Sin ON DELETE SET NULL: al borrar
+        # una sección, sus productos pasan a NULL por código (research R13).
+        ForeignKeyConstraint(
+            ["section_id", "business_id"],
+            ["catalog_section.id", "catalog_section.business_id"],
+            name="fk_product_section",
+        ),
         # Solo entre activos y dentro de cada negocio (FR-004).
         Index(
             "ux_product_active_name",
@@ -107,6 +114,8 @@ class Product(SQLModel, table=True):
     price: int
     tracks_inventory: bool = False
     is_active: bool = True
+    # PED-118, parte B: la sección del catálogo; nula si el producto no tiene (FR-019).
+    section_id: int | None = None
 
     variants: list["ProductVariant"] = Relationship(back_populates="product")
 

@@ -320,7 +320,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   - (d) con `PRAGMA foreign_keys = ON`, la llave compuesta rechaza que un producto apunte a una sección de otro negocio;
   - (e) `downgrade` borra la tabla y la columna, y conserva los productos.
 
-  En `tests/integration/test_migrations_postgres.py` (se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte B en PostgreSQL 18 local; (g) un nombre de 50 caracteres con tildes cabe en `name` y en `name_key`, y uno de 50 «ß» también: su `name_key` se valida antes de llegar a la base (SQLite no aplica el largo de `VARCHAR`, principio II); (h) la migración crea en PostgreSQL la llave compuesta: asignar la sección de otro negocio falla en la base, sin pasar por el servicio. (h) es parte de probar el DDL de la migración en PostgreSQL; la regla de la llave también se prueba en SQLite, en (d).
+  En `tests/integration/test_migrations_postgres.py` (se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte B en PostgreSQL 18 local; (g) un nombre de 50 caracteres con tildes cabe en `name` y en `name_key` (SQLite no aplica el largo de `VARCHAR`, principio II); (h) la migración crea en PostgreSQL la llave compuesta: asignar la sección de otro negocio falla en la base, sin pasar por el servicio. (h) es parte de probar el DDL de la migración en PostgreSQL; la regla de la llave también se prueba en SQLite, en (d).
 
   Fallo esperado: la tabla y la columna no existen y la comparación con los modelos reporta diferencias.
 - [ ] T038 [US3] ⛔ ALTO del rojo B1. Commit `test(PED-118): …`. Verde: la migración aditiva `migrations/versions/2026122x_<rev>_secciones_del_catalogo.py`, con `batch_alter_table` para SQLite. Correr (f) a (h) en PostgreSQL 18 local con Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`. Mutación de lo que pase sin rojo natural.
@@ -336,6 +336,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   - (f) escenario 5: eliminar deja sus productos sin sección, en la misma transacción, y el orden de las demás se conserva sin huecos;
   - (g) asignar y quitar la sección de un producto;
   - (i) FR-019: con 20 secciones, crear la 21 se rechaza con `SectionLimitError` y su mensaje, y las de otro negocio no cuentan; eliminar una libera el cupo;
+  - (j) en `tests/integration/test_sections_postgres.py` (se omite sin `TEST_POSTGRES_URL`): crear una sección de 50 «ß» contra PostgreSQL 18 local se rechaza con el mensaje de largo y nunca llega a la base como `DataError` (su `name_key` tendría 100 caracteres);
   - (h) FR-021: un negocio no ve, renombra, ordena, elimina ni asigna secciones de otro, ni asigna una sección a un producto de otro: todo responde `SectionNotFoundError` o `ProductNotFoundError`, igual que lo inexistente.
 
   Fallo esperado: `NotImplementedError`.

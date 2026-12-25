@@ -23,11 +23,13 @@ from app.models.quote import (
     QuoteStatus,
     ReviewReason,
 )
+from app.models.section import CatalogSection
 
 __all__ = [
     "AiOutcome",
     "Business",
     "CatalogLink",
+    "CatalogSection",
     "Channel",
     "DeliveryMode",
     "LineStatus",
