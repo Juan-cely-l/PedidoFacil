@@ -313,7 +313,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
 
 ### Ciclo B1: modelo y migración (FR-019, FR-021, R13)
 
-- [ ] T037 [US3] Rojo: el modelo `CatalogSection` en `app/models/section.py` (sin migración) y `Product.section_id` con su llave compuesta. Pruebas en `tests/integration/test_migrations.py`:
+- [x] T037 [US3] Rojo: el modelo `CatalogSection` en `app/models/section.py` (sin migración) y `Product.section_id` con su llave compuesta. Pruebas en `tests/integration/test_migrations.py`:
   - (a) `test_migraciones_coinciden_con_los_modelos` ya existe y debe fallar por las diferencias;
   - (b) `upgrade` crea `catalog_section` con sus columnas, y `product.section_id` nulo: los productos existentes quedan sin sección;
   - (c) `UNIQUE (business_id, name_key)` rechaza el mismo nombre en un negocio y lo admite en otro;
@@ -323,7 +323,8 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   En `tests/integration/test_migrations_postgres.py` (se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte B en PostgreSQL 18 local; (g) un nombre de 50 caracteres con tildes cabe en `name` y en `name_key` (SQLite no aplica el largo de `VARCHAR`, principio II); (h) la migración crea en PostgreSQL la llave compuesta: asignar la sección de otro negocio falla en la base, sin pasar por el servicio. (h) es parte de probar el DDL de la migración en PostgreSQL; la regla de la llave también se prueba en SQLite, en (d).
 
   Fallo esperado: la tabla y la columna no existen y la comparación con los modelos reporta diferencias.
-- [ ] T038 [US3] ⛔ ALTO del rojo B1. Commit `test(PED-118): …`. Verde: la migración aditiva `migrations/versions/2026122x_<rev>_secciones_del_catalogo.py`, con `batch_alter_table` para SQLite. Correr (f) a (h) en PostgreSQL 18 local con Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`. Mutación de lo que pase sin rojo natural.
+- [x] T038 [US3] ⛔ ALTO del rojo B1. Commit `test(PED-118): …`. Verde: la migración aditiva `migrations/versions/2026122x_<rev>_secciones_del_catalogo.py`, con `batch_alter_table` para SQLite. Correr (f) a (h) en PostgreSQL 18 local con Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`. Mutación de lo que pase sin rojo natural.
+  - **Hecho**: 26f49dc rojo (6 fallan en SQLite y 3 en PostgreSQL, por aserción), 72d0583 verde (migración `6961773b42b3`, con `batch_alter_table`; ida y vuelta upgrade → downgrade → upgrade sin diferencias con los modelos en SQLite y en PostgreSQL 18.7). Ninguna prueba pasó sin rojo natural: sin mutaciones.
 
 ### Ciclo B2: el servicio de secciones (escenarios 5 y 6, FR-019, FR-021)
 
