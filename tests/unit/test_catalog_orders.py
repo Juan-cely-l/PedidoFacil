@@ -23,6 +23,8 @@ from app.services.catalog_orders import (
     LinkLimitReached,
     PriceChanged,
     SelectedItem,
+    apply_operation,
+    is_well_formed,
     parse_selection,
     place_catalog_order,
     price_selection,
@@ -525,3 +527,42 @@ def test_un_error_de_integridad_que_no_es_la_llave_repetida_no_se_disfraza(
 
     assert _quotes(session) == []
     assert _link_count(session, link) == 0
+
+
+# Patrones acotados (alerta de CodeQL «Polynomial regular expression» del PR #40). Con fullmatch
+# el costo ya era lineal; acotar las repeticiones es defensa en profundidad y alinea el patrón con
+# lo que genera el servidor: ids de hasta 10 cifras (el entero de PostgreSQL llega a 2 147 483 647)
+# y cantidades de hasta 3 (MAX_QUANTITY = 999).
+
+LONG_ID = 12345678901  # 11 cifras: más que cualquier id de PostgreSQL
+
+
+def test_una_cantidad_de_mas_de_3_cifras_se_descarta_aunque_valga_menos_de_999() -> None:
+    """El límite viene de la alerta de CodeQL del PR #40. El servidor nunca genera «7x0002»: la
+    cantidad va sin ceros a la izquierda y llega como mucho a 999."""
+    assert parse_selection(["7x0002"]).items == ()
+    assert is_well_formed(["7x0002"]) is False
+
+
+def test_una_clave_de_11_cifras_se_descarta_al_leer_y_al_validar() -> None:
+    """El límite viene de la alerta de CodeQL del PR #40. El servidor nunca genera una clave de 11
+    cifras: los ids de PostgreSQL no pasan de 2 147 483 647 (10 cifras)."""
+    assert parse_selection([f"{LONG_ID}x1"]).items == ()
+    assert is_well_formed([f"{LONG_ID}x1"]) is False
+
+
+def test_una_operacion_con_una_clave_de_11_cifras_no_agrega_nada(session: Session) -> None:
+    """El límite viene de la alerta de CodeQL del PR #40; el servidor nunca genera esa clave.
+
+    El producto existe con ese id (SQLite admite enteros de 64 bits): así la prueba falla por el
+    patrón y no porque el ítem no esté en el catálogo.
+    """
+    session.add(Product(id=LONG_ID, business_id=1, name="Pan", name_key="pan", price=1500))
+    session.commit()
+
+    selection, product_id = apply_operation(
+        session, CatalogSelection(()), f"mas:{LONG_ID}", business_id=1
+    )
+
+    assert selection.items == ()
+    assert product_id is None
