@@ -43,9 +43,9 @@ MAX_ITEMS = MAX_LINES  # FR-008: hasta 30 ítems distintos
 _COLOMBIA = ZoneInfo("America/Bogota")
 UNAVAILABLE_FALLBACK = "Un producto que ya no está disponible"
 # «producto» o «producto:variante», «x» y la cantidad. [0-9] y no \d, que acepta dígitos no latinos.
-_SELECTED = re.compile(r"(?P<key>[0-9]+(?::[0-9]+)?)x(?P<quantity>[0-9]+)")
+_SELECTED = re.compile(r"(?P<key>[0-9]{1,10}(?::[0-9]{1,10})?)x(?P<quantity>[0-9]{1,3})")
 # Un toque en la página (research R4): «mas» es «Agregar» y «+», «menos» resta uno.
-_OPERATION = re.compile(r"(?P<action>mas|menos|quitar):(?P<key>[0-9]+(?::[0-9]+)?)")
+_OPERATION = re.compile(r"(?P<action>mas|menos|quitar):(?P<key>[0-9]{1,10}(?::[0-9]{1,10})?)")
 
 
 @dataclass(frozen=True)
