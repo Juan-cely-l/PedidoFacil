@@ -328,7 +328,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
 
 ### Ciclo B2: el servicio de secciones (escenarios 5 y 6, FR-019, FR-021)
 
-- [ ] T039 [US3] Rojo: esqueletos de `app/services/sections.py` (`list_sections`, `create_section`, `rename_section`, `move_section`, `delete_section`, `assign_section`; `DuplicateSectionError` y `SectionNotFoundError`), `app/repositories/sections.py` y `SectionInput` en `app/models/section.py`. Pruebas en `tests/unit/test_sections.py`:
+- [x] T039 [US3] Rojo: esqueletos de `app/services/sections.py` (`list_sections`, `create_section`, `rename_section`, `move_section`, `delete_section`, `assign_section`; `DuplicateSectionError` y `SectionNotFoundError`), `app/repositories/sections.py` y `SectionInput` en `app/models/section.py`. Pruebas en `tests/unit/test_sections.py`:
   - (a) crear: el nombre se limpia de espacios, va al final del orden y `name_key` sale de `normalize_key`;
   - (b) nombre vacío, de solo espacios o de 51 caracteres, o de 50 cuyo `name_key` pasa de 50 (50 «ß» dan 100 «s»): rechazado al crear y al renombrar con el mensaje de largo, sin guardar nada;
   - (c) escenario 6: «tortas» o «Tórtas» con una «Tortas» ya creada se rechaza al crear y al renombrar otra; renombrar «Tortas» a «TORTAS» se permite;
@@ -341,7 +341,8 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   - (h) FR-021: un negocio no ve, renombra, ordena, elimina ni asigna secciones de otro, ni asigna una sección a un producto de otro: todo responde `SectionNotFoundError` o `ProductNotFoundError`, igual que lo inexistente.
 
   Fallo esperado: `NotImplementedError`.
-- [ ] T040 [US3] ⛔ ALTO del rojo B2. Commit. Verde. Commit. Mutación de lo que pase sin rojo natural (por ejemplo, subir la primera): evidencia en su docstring, en un commit aparte.
+- [x] T040 [US3] ⛔ ALTO del rojo B2. Commit. Verde. Commit. Mutación de lo que pase sin rojo natural (por ejemplo, subir la primera): evidencia en su docstring, en un commit aparte.
+  - **Hecho**: b75eaef rojo (32 por `NotImplementedError` y la de 50 «ß» en PostgreSQL), 567b486 verde, y la evidencia de la mutación de la prueba de contraste (`name_key` de 100 en la migración). El límite de 20 se cuenta antes de guardar: dos creaciones simultáneas podrían dejar 21, riesgo aceptado por el autor (research R13).
 
 ### Ciclo B3: las páginas del dueño (FR-015, FR-019, RD-2)
 

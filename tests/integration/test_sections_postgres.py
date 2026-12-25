@@ -71,7 +71,12 @@ def test_una_seccion_de_50_ss_se_rechaza_antes_de_llegar_a_postgresql(pg_session
 
 
 def test_sin_la_validacion_esa_clave_no_cabe_en_postgresql(pg_session: Session) -> None:
-    """Contraste: el peligro es real. Guardada sin validar, PostgreSQL la rechaza por largo."""
+    """Contraste: el peligro es real. Guardada sin validar, PostgreSQL la rechaza por largo.
+
+    Pasaba sin código nuevo: prueba la base, no el servicio. Sensibilidad verificada por mutación
+    el 2026-12-25, contra PostgreSQL 18.7 local: con `name_key` como `VARCHAR(100)` en la
+    migración `6961773b42b3`, falla con `Failed: DID NOT RAISE DataError`.
+    """
     with pytest.raises(DataError):
         pg_session.execute(
             text(

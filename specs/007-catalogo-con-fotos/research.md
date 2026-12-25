@@ -484,7 +484,12 @@ vacías. Los saltos a cada sección son anclas sin JavaScript.
 - **Límite de secciones**: 20 por negocio (FR-019, aprobado por el autor el 2026-12-25). Al
   llegar al límite, crear otra se rechaza con `SectionLimitError` y el mensaje «Ya tienes 20
   secciones, el máximo. Elimina una que no uses para crear otra.». Se comprueba en el servicio,
-  contando las secciones del negocio en la misma transacción.
+  contando las secciones del negocio antes de guardar. **Riesgo aceptado** (autor, 2026-12-25):
+  dos creaciones simultáneas podrían pasar las dos la cuenta y dejar 21. Con un solo dueño por
+  negocio, que crea secciones de a una desde su página, no ocurre en la práctica, y una sección de
+  más no rompe nada: el catálogo la muestra igual. No se agrega bloqueo (como el `UPDATE … RETURNING`
+  del contador de enlaces) porque sumaría complejidad sin un caso real; se revisa si un negocio llega
+  a tener varios administradores.
 
 ### R14. Fotos (historia 2, ADR 0008)
 
