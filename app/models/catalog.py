@@ -262,3 +262,13 @@ class QuotableItem(BaseModel):
     variant_id: int | None
     label: str
     unit_price: int
+
+
+def item_key(item: QuotableItem) -> str:
+    """Referencia de un ítem: «producto» o «producto:variante».
+
+    La usan la línea manual del dueño (`LineInput.item`) y la selección del catálogo (PED-118).
+    """
+    return (
+        f"{item.product_id}" if item.variant_id is None else f"{item.product_id}:{item.variant_id}"
+    )

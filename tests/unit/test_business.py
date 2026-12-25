@@ -22,8 +22,10 @@ APP = ROOT / "app"
 BRIDGE = APP / "services" / "business.py"
 # Capas que reciben el negocio como parámetro: de aquí se derivan las funciones por negocio.
 SCOPED_LAYERS = (APP / "services", APP / "repositories")
-# Lo que resuelve el negocio de una entrada: el puente o la dependencia web que lo envuelve.
-BRIDGE_NAMES = {"provisional_business_id", "BusinessIdDep"}
+# Lo que resuelve el negocio de una entrada: el puente o la dependencia web que lo envuelve, y
+# el enlace del catálogo (PED-118, T025b): la ruta pública toma el negocio del enlace que lo fijó
+# al emitirse, y no del puente (especificación 007, FR-021).
+BRIDGE_NAMES = {"provisional_business_id", "BusinessIdDep", "resolve_link"}
 
 
 def test_el_puente_devuelve_el_negocio_que_crea_la_migracion() -> None:
@@ -125,6 +127,18 @@ def test_solo_el_puente_conoce_el_negocio_1() -> None:
     bien recibir ella misma `business_id` (lo propaga a quien la llama, que se revisa igual), o
     bien resolverlo con el puente (`provisional_business_id`, o `BusinessIdDep` en la web). Así
     una ruta, un comando del bot o un script nuevos quedan cubiertos sin tocar esta prueba.
+
+    La otra fuente admitida es el enlace del catálogo (`resolve_link`; ampliación aprobada por el
+    autor el 2026-12-23, PED-118, T025b): la ruta pública `/pedir/…` no tiene sesión ni puente, y
+    el negocio sale del enlace, que lo guardó al emitirse. Es la otra entrada que la
+    especificación 007 le pide a DA-1 de la especificación 006.
+
+    La ampliación se verificó por mutación el 2026-12-24: una función en
+    `app/routers/catalog_page.py` que llama a `catalog_view(…, business_id=2)` sin recibir
+    `business_id`, sin el puente y sin `resolve_link` → falla con «app/routers/catalog_page.py:87:
+    _mutacion_t025b llama a ['catalog_view'] sin recibir business_id ni usar el puente». Sin la
+    ampliación, el verde de A7a fallaba igual con `catalog_page` (`apply_operation` y
+    `catalog_view`).
 
     Además, el negocio 1 no puede aparecer como literal en `app/` fuera del puente (la migración
     vive en `migrations/`), y `BusinessIdDep` tiene que construirse con el puente.

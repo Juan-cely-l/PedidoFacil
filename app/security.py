@@ -1,7 +1,8 @@
 """Protección de la aplicación: denegar por defecto (research.md R1).
 
 `require_owner` se registra como dependencia de toda la app: cualquier ruta, presente o futura,
-exige la sesión del dueño salvo las de `PUBLIC_PATHS`, la única lista de rutas abiertas.
+exige la sesión del dueño salvo las de `PUBLIC_PATHS` y las que empiezan con un prefijo de
+`PUBLIC_PREFIXES`: las únicas listas de rutas abiertas.
 """
 
 import time
@@ -15,6 +16,7 @@ from app.services.auth import SESSION_MAX_AGE_SECONDS, current_owner
 
 __all__ = [
     "PUBLIC_PATHS",
+    "PUBLIC_PREFIXES",
     "SESSION_COOKIE",
     "SESSION_MAX_AGE_SECONDS",
     "LoginRequired",
@@ -38,6 +40,10 @@ PUBLIC_PATHS = frozenset(
 )
 
 
+# Prefijos abiertos (PED-118, research R8): el token del enlace protege lo que hay debajo.
+PUBLIC_PREFIXES: tuple[str, ...] = ("/pedir/",)
+
+
 class LoginRequired(Exception):  # noqa: N818  (nombre del dominio: «hace falta iniciar sesión»)
     """La petición necesita la sesión del dueño; `next_path` es a dónde volver tras entrar."""
 
@@ -52,7 +58,8 @@ def require_owner(request: Request) -> None:
     Sin dueño válido vacía la sesión y lanza LoginRequired. Solo las peticiones GET recuerdan
     a dónde volver: un formulario enviado no se puede repetir con una redirección.
     """
-    if request.url.path in PUBLIC_PATHS:
+    path = request.url.path
+    if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
         return
     settings: Settings = request.app.state.settings
     owner = current_owner(request.session, settings.owner_emails, time.time())

@@ -372,3 +372,33 @@ BOTH_WAYS = pytest.mark.parametrize("viewer", ["a", "b"], ids=["A_no_ve_B", "B_n
 def _id(value: int | None) -> int:
     assert value is not None
     return value
+
+
+@dataclass(frozen=True)
+class SentToChannel:
+    """Un mensaje que recibió `RecordingSender`; `url` y `private` solo si llevó el botón."""
+
+    chat_ref: str
+    text: str
+    url: str | None = None
+    private: bool | None = None
+
+
+class RecordingSender:
+    """Canal de prueba (PED-118, research R3, SC-005): guarda lo que se le pide enviar.
+
+    Cumple `app.services.channels.ChannelSender` sin red. Vive en `tests/`, nunca en `app/`.
+    """
+
+    def __init__(self) -> None:
+        self.sent: list[SentToChannel] = []
+
+    async def send_text(self, chat_ref: str, text: str) -> None:
+        """Guarda el texto enviado al chat."""
+        self.sent.append(SentToChannel(chat_ref, text))
+
+    async def send_with_catalog_button(
+        self, chat_ref: str, text: str, url: str, *, private: bool
+    ) -> None:
+        """Guarda el texto con el botón, su URL y si el chat era privado."""
+        self.sent.append(SentToChannel(chat_ref, text, url, private))

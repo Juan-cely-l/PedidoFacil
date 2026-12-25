@@ -19,6 +19,9 @@ MESSAGE_MAX_LENGTH = 2000
 CUSTOMER_TEXT_MAX_LENGTH = 200
 LABEL_MAX_LENGTH = 200
 ADDRESS_MAX_LENGTH = 200
+ORDER_KEY_MAX_LENGTH = 32
+# Ítems distintos por cotización: lo que admite la IA y el catálogo (FR-008 de PED-118).
+MAX_LINES = 30
 MAX_QUANTITY = 999
 # «<product_id>» o «<product_id>:<variant_id>». [0-9] y no \d, que acepta dígitos no latinos.
 _ITEM_PATTERN = r"^[0-9]+(:[0-9]+)?$"
@@ -41,6 +44,15 @@ class AiOutcome(StrEnum):
     PROVIDER_ERROR = "provider_error"
     INVALID_OUTPUT = "invalid_output"
     DISABLED = "disabled"
+    # Una cotización del catálogo no consulta la IA (PED-118, research R7): decir «ok» sería falso.
+    NOT_USED = "not_used"
+
+
+class QuoteOrigin(StrEnum):
+    """Por dónde llegó la cotización (PED-118, FR-013)."""
+
+    MENSAJE = "mensaje"
+    CATALOGO = "catalogo"
 
 
 class DeliveryMode(StrEnum):
@@ -75,6 +87,7 @@ class Quote(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint(f"status IN ({_sql_values(QuoteStatus)})", name="ck_quote_status"),
         CheckConstraint(f"ai_outcome IN ({_sql_values(AiOutcome)})", name="ck_quote_ai_outcome"),
+        CheckConstraint(f"origin IN ({_sql_values(QuoteOrigin)})", name="ck_quote_origin"),
         CheckConstraint(
             f"delivery_mode IS NULL OR delivery_mode IN ({_sql_values(DeliveryMode)})",
             name="ck_quote_delivery_mode",
@@ -85,6 +98,8 @@ class Quote(SQLModel, table=True):
         UniqueConstraint("id", "business_id", name="uq_quote_id_business"),
         # Número por negocio (FR-005): lo asigna `next_quote_number`; la base rechaza repetirlo.
         UniqueConstraint("business_id", "number", name="uq_quote_business_number"),
+        # Un mismo «Pedir cotización» produce como máximo una cotización (PED-118, FR-011).
+        UniqueConstraint("business_id", "order_key", name="uq_quote_business_order_key"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -106,6 +121,15 @@ class Quote(SQLModel, table=True):
     delivery_mode: str | None = Field(default=None, max_length=10)
     delivery_mode_needs_review: bool = False
     delivery_address: str | None = Field(default=None, max_length=ADDRESS_MAX_LENGTH)
+    # PED-118: las cotizaciones anteriores quedan como «mensaje» (server_default en la migración).
+    origin: str = Field(
+        default=QuoteOrigin.MENSAJE,
+        max_length=10,
+        sa_column_kwargs={"server_default": QuoteOrigin.MENSAJE.value},
+    )
+    order_key: str | None = Field(default=None, max_length=ORDER_KEY_MAX_LENGTH)
+    # Sin llave foránea: el enlace se borra al vencer (research R5).
+    catalog_link_id: int | None = None
 
     lines: list["QuoteLine"] = Relationship(
         back_populates="quote",

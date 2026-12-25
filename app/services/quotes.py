@@ -17,7 +17,7 @@ from pydantic_ai import Agent
 from pydantic_ai.exceptions import AgentRunError, FallbackExceptionGroup, ModelAPIError
 from sqlmodel import Session
 
-from app.models.catalog import QuotableItem
+from app.models.catalog import QuotableItem, item_key
 from app.models.quote import (
     MAX_QUANTITY,
     MESSAGE_MAX_LENGTH,
@@ -451,13 +451,6 @@ def add_line(
         quantity=data.quantity,
     )
     return repository.save_line(session, line)
-
-
-def item_key(item: QuotableItem) -> str:
-    """Referencia de un ítem en `LineInput.item`: «producto» o «producto:variante»."""
-    return (
-        f"{item.product_id}" if item.variant_id is None else f"{item.product_id}:{item.variant_id}"
-    )
 
 
 def update_line(

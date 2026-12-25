@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {#- La dirección lleva el token del enlace: no se envía al CDN en la cabecera Referer. #}
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}Catálogo{% endblock %}</title>
+  <link rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.1.1/css/pico.min.css"
+        integrity="sha384-L1dWfspMTHU/ApYnFiMz2QID/PlP1xCW9visvBdbEkOLkSSWsP6ZJWhPw6apiXxU"
+        crossorigin="anonymous">
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js"
+          integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
+          crossorigin="anonymous"></script>
+  <style>
+    /* RD-3: guayaba solo en lo que se toca; el resto queda con los tonos neutros de Pico.
+       Texto blanco encima: contraste 5,9 (5,1 en modo oscuro). */
+    button, [role="button"], input[type="radio"] {
+      --pico-primary: #c4183c; --pico-primary-background: #c4183c;
+      --pico-primary-border: #c4183c; --pico-primary-hover: #c4183c;
+      --pico-primary-hover-background: #c4183c; --pico-primary-hover-border: #c4183c;
+      --pico-primary-inverse: #fff;
+    }
+    @media (prefers-color-scheme: dark) {
+      button, [role="button"], input[type="radio"] {
+        --pico-primary: #cf2c4e; --pico-primary-background: #cf2c4e;
+        --pico-primary-border: #cf2c4e; --pico-primary-hover: #cf2c4e;
+        --pico-primary-hover-background: #cf2c4e; --pico-primary-hover-border: #cf2c4e;
+      }
+    }
+    /* FR-007: botones cómodos para el dedo. */
+    button, [role="button"] { min-height: 44px; min-width: 44px; }
+    /* La barra con el único botón principal queda siempre abajo (FR-023). */
+    .barra { position: sticky; bottom: 0; padding: .75rem 0;
+             background: var(--pico-background-color); border-top: 1px solid var(--pico-muted-border-color); }
+    .barra [data-principal] { display: flex; justify-content: space-between; width: 100%; margin: 0; }
+    .producto .opcion { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+    .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; }
+    .producto button { margin: 0; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

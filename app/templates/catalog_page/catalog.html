@@ -1,0 +1,11 @@
+{% extends "catalog_page/layout.html" %}
+{% block content %}
+<header>
+  <h1>Catálogo</h1>
+  <p>Toca lo que quieras pedir.</p>
+</header>
+{% for product in view.products %}
+{% include "catalog_page/_card.html" %}
+{% endfor %}
+{% with oob = false %}{% include "catalog_page/_bar.html" %}{% endwith %}
+{% endblock %}

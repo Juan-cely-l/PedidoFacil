@@ -1,0 +1,18 @@
+{#- La barra de abajo: aviso, selección actual y el único botón principal (escenarios 4 y 10). -#}
+<footer class="barra" id="barra" aria-live="polite"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if view.at_limit %}
+  <p role="alert"><span aria-hidden="true">⚠️</span>
+    Ya elegiste 30 productos distintos, el máximo de una cotización.</p>
+  {% endif %}
+  <form id="seleccion" method="get" action="/pedir/{{ token }}">
+    {% for value in values %}<input type="hidden" name="s" value="{{ value }}">{% endfor %}
+  </form>
+  {% if view.priced.count %}
+  <a role="button" data-principal href="{{ order_url }}">
+    <span>Ver pedido ({{ view.priced.count }})</span><span>{{ view.priced.total|cop }}</span>
+  </a>
+  {% else %}
+  <button type="button" data-principal disabled>Ver pedido</button>
+  <small>Agrega algo para pedir.</small>
+  {% endif %}
+</footer>

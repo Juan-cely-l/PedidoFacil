@@ -1,16 +1,23 @@
 """Textos del bot de Telegram (specs/005-bot-telegram/spec.md, escenarios 5, 6 y 14)."""
 
 import datetime
+import re
 from typing import Any
 
 import pytest
 
 from app.models.catalog import QuotableItem
-from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReason
+from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, QuoteOrigin, ReviewReason
+from app.services.quotes import quote_total
 from app.services.telegram_replies import (
+    NO_ORDER_TEXT,
+    REVIEW_TEXT,
     TELEGRAM_MAX_LENGTH,
+    ai_failed,
+    catalog_summary_text,
     catalog_text,
     owner_notice,
+    pesos,
     quote_reply,
     split_messages,
     start_text,
@@ -18,6 +25,8 @@ from app.services.telegram_replies import (
 from tests.banco_mensajes import CATALOGOS
 
 REPOSTERIA = CATALOGOS["reposteria"]
+# Un comando de Telegram: una barra seguida de una palabra (FR-001 de PED-118).
+COMMAND = re.compile(r"/\w+")
 
 
 def _line_with(text: str, label: str) -> str:
@@ -84,9 +93,12 @@ def test_sin_catalogo_dice_que_no_hay_productos() -> None:
 
 
 def test_el_saludo_explica_que_escribir_y_menciona_el_catalogo() -> None:
-    text = start_text()
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): el saludo ofrece el botón
+    # «Ver catálogo» y ya no exige conocer un comando.
+    text = start_text(has_catalog=True)
 
-    assert "/catalogo" in text
+    assert COMMAND.search(text) is None
+    assert "Ver catálogo" in text
     assert "$" not in text  # el saludo no trae precios
 
 
@@ -140,7 +152,7 @@ BASE_URL = "https://pedidofacil.example"
 LINK = f"{BASE_URL}/cotizaciones/{QUOTE_ID}"
 # PED-101 (26/11): cierto porque el dueño recibe aviso de toda cotización, con el @usuario.
 DONE = "El negocio ya recibió tu cotización y te escribirá para confirmarla."
-REVIEW = "Recibimos tu mensaje; el dueño lo revisará."
+REVIEW = "Recibimos tu mensaje; el dueño lo revisará."  # el inicio de REVIEW_TEXT
 # FR-03: nada interno en un mensaje al cliente.
 INTERNAL = (str(QUOTE_ID), "gemini", "timeout", "provider_error", "invalid_output", "Error", "503")
 
@@ -256,9 +268,11 @@ def test_si_nada_se_reconocio_envia_el_catalogo_sin_total() -> None:
 
 
 def test_un_mensaje_sin_pedido_explica_como_pedir() -> None:
+    # PED-118, FR-001 (cambio aprobado por el autor el 2026-12-23): sin comandos.
     text = quote_reply(_quote(), REPOSTERIA)
 
-    assert "/catalogo" in text
+    assert COMMAND.search(text) is None
+    assert "Ver catálogo" in text
     assert "Total" not in text
     assert "$" not in text
 
@@ -271,7 +285,16 @@ def test_un_mensaje_sin_pedido_explica_como_pedir() -> None:
 def test_si_la_ia_no_respondio_bien_el_duenio_lo_revisara(outcome: AiOutcome) -> None:
     text = quote_reply(_quote(outcome=outcome), REPOSTERIA)
 
-    assert text == REVIEW
+    assert text == REVIEW_TEXT
+    assert text.startswith(REVIEW)
+
+
+def test_si_la_ia_falla_la_respuesta_invita_al_catalogo_sin_comandos() -> None:
+    # PED-118, decisión del autor del 2026-12-24 (research R10): el catálogo funciona sin la IA
+    # (SC-003), así que el canal adjunta el botón y el texto lo ofrece para una cotización exacta.
+    assert "Ver catálogo" in REVIEW_TEXT
+    assert "cotización exacta" in REVIEW_TEXT
+    assert COMMAND.search(REVIEW_TEXT) is None
 
 
 CASES = {
@@ -379,3 +402,78 @@ def test_solo_datos_de_entrega_avisa_al_duenio_con_el_motivo(delivery: dict[str,
         f"Cotización n.º {QUOTE_ID} por Telegram: sin productos, solo datos de entrega."
     )
     assert LINK in notice
+
+
+# PED-118, ciclo A5: textos sin comandos, resumen del catálogo y aviso al dueño (FR-001, R7)
+
+
+def test_el_saludo_con_catalogo_ofrece_el_boton_sin_comandos() -> None:
+    text = start_text(has_catalog=True)
+
+    assert COMMAND.search(text) is None
+    assert "Ver catálogo" in text
+
+
+def test_la_guia_ofrece_el_boton_sin_comandos() -> None:
+    assert COMMAND.search(NO_ORDER_TEXT) is None
+    assert "Ver catálogo" in NO_ORDER_TEXT
+
+
+def test_sin_catalogo_el_saludo_no_ofrece_el_boton() -> None:
+    text = start_text(has_catalog=False)
+
+    assert "Ver catálogo" not in text
+    assert COMMAND.search(text) is None
+
+
+def _catalog_quote() -> Quote:
+    quote = _quote(_ready(*TORTA_MEDIANA), _ready(*ALFAJORES), outcome=AiOutcome.NOT_USED)
+    quote.origin = QuoteOrigin.CATALOGO
+    return quote
+
+
+def test_el_resumen_del_catalogo_trae_cada_linea_y_el_total_de_la_cotizacion() -> None:
+    quote = _catalog_quote()
+
+    text = catalog_summary_text(quote)
+
+    assert "Torta de chocolate — Tamaño: Mediana" in text
+    assert "2 x $ 45.000 = $ 90.000" in text
+    assert "Alfajor" in text
+    assert "12 x $ 2.500 = $ 30.000" in text
+    assert f"Total: {pesos(quote_total(quote))}" in text  # SC-004: el mismo total que ve el dueño
+    assert "cotizaciones/" not in text
+    assert "http" not in text
+    assert COMMAND.search(text) is None
+
+
+def test_el_aviso_de_un_pedido_del_catalogo_no_dice_que_la_ia_fallo() -> None:
+    notice = owner_notice(
+        _catalog_quote(), BASE_URL, customer_username="ana_reposteria", channel_label="WhatsApp"
+    )
+
+    assert notice is not None
+    assert "la IA no pudo procesarla" not in notice
+    assert notice.splitlines()[0] == f"Cotización n.º {QUOTE_ID} por WhatsApp."
+    assert LINK in notice
+
+
+@pytest.mark.parametrize(
+    ("outcome", "failed"),
+    [
+        (AiOutcome.OK, False),
+        (AiOutcome.NOT_USED, False),
+        (AiOutcome.TIMEOUT, True),
+        (AiOutcome.PROVIDER_ERROR, True),
+        (AiOutcome.INVALID_OUTPUT, True),
+        (AiOutcome.DISABLED, True),
+    ],
+)
+def test_ai_failed_solo_es_verdadero_si_la_ia_se_consulto_y_no_respondio(
+    outcome: AiOutcome, failed: bool
+) -> None:
+    assert ai_failed(_quote(outcome=outcome)) is failed
+
+
+def test_una_cotizacion_del_catalogo_nunca_responde_que_el_duenio_revisara() -> None:
+    assert not quote_reply(_catalog_quote(), REPOSTERIA).startswith(REVIEW)

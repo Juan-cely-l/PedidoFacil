@@ -15,7 +15,8 @@ from app import APP_NAME, __version__
 from app.config import Settings, get_settings
 from app.db import build_engine
 from app.errors import handle_database_error
-from app.routers import auth, catalog, health, quotes, telegram
+from app.log_redaction import CatalogPathFilter
+from app.routers import auth, catalog, catalog_page, health, quotes, telegram
 from app.security import (
     SESSION_COOKIE,
     SESSION_MAX_AGE_SECONDS,
@@ -23,6 +24,7 @@ from app.security import (
     redirect_to_login,
     require_owner,
 )
+from app.services.channels import ChannelSender, TelegramSender
 from app.services.identity import GoogleIdentityProvider
 from app.services.quote_ai import build_quote_agent
 from app.services.seed_catalog import run_seed
@@ -54,6 +56,12 @@ def _configure_logging(level: str) -> None:
     # todo el proceso, aunque alguien baje el nivel del logger raíz. No quitar para depurar:
     # reabre la fuga.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
+    # PED-118 (research R12): uvicorn escribe la ruta de cada petición; la del catálogo lleva el
+    # token del enlace y la llave del pedido.
+    for name in ("uvicorn.access", "uvicorn.error"):
+        uvicorn_logger = logging.getLogger(name)
+        if not any(isinstance(f, CatalogPathFilter) for f in uvicorn_logger.filters):
+            uvicorn_logger.addFilter(CatalogPathFilter())
 
 
 @asynccontextmanager
@@ -114,6 +122,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.telegram_enabled and settings.telegram_bot_token is not None
         else None
     )
+    # Canales que envían al cliente (PED-118, research R3). En producción, solo Telegram.
+    senders: dict[str, ChannelSender] = {}
+    if application.state.telegram_bot is not None:
+        senders["telegram"] = TelegramSender(application.state.telegram_bot)
+    application.state.channel_senders = senders
     # Sesión del dueño en una cookie firmada con SECRET_KEY (research.md R5). Starlette la marca
     # siempre HttpOnly; Secure solo en producción, donde la app se sirve por https.
     application.add_middleware(
@@ -129,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(catalog.router)
     application.include_router(quotes.router)
     application.include_router(telegram.router)
+    application.include_router(catalog_page.router)
 
     if settings.environment == "production" and settings.ai_provider == "fake":
         logger.warning(

@@ -12,12 +12,14 @@ from app.models.catalog import (
     VariantInput,
     VariantKind,
 )
+from app.models.catalog_link import CatalogLink, Channel
 from app.models.quote import (
     AiOutcome,
     DeliveryMode,
     LineStatus,
     Quote,
     QuoteLine,
+    QuoteOrigin,
     QuoteStatus,
     ReviewReason,
 )
@@ -25,6 +27,8 @@ from app.models.quote import (
 __all__ = [
     "AiOutcome",
     "Business",
+    "CatalogLink",
+    "Channel",
     "DeliveryMode",
     "LineStatus",
     "Product",
@@ -33,6 +37,7 @@ __all__ = [
     "QuotableItem",
     "Quote",
     "QuoteLine",
+    "QuoteOrigin",
     "QuoteStatus",
     "ReviewReason",
     "VariantInput",

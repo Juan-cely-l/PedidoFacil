@@ -23,6 +23,7 @@ from app.db import build_engine
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 VARIANTS_REVISION = "e9fd0f23227f"
 QUOTES_REVISION = "614686bd97d9"
+BUSINESS_REVISION = "281a92525a72"
 
 
 @pytest.fixture
@@ -598,9 +599,18 @@ def test_la_reversion_con_un_negocio_conserva_los_datos(
 def test_la_reversion_con_dos_negocios_falla_y_no_cambia_nada(
     alembic_config: Config, legacy: Legacy
 ) -> None:
+    """La reversión de PED-112 se niega con dos negocios y deja la base como estaba.
+
+    Desde PED-118 (2026-12-23) hay una migración encima, y bajar a `QUOTES_REVISION` la revierte
+    primero, lo que sí está permitido y quita sus columnas de `quote`. Por eso la prueba baja
+    antes a la revisión de PED-112 (`281a92525a72`), toma ahí la foto de «antes» y, desde ese
+    punto, comprueba que bajar a `QUOTES_REVISION` se niega sin cambiar nada. La comparación es la
+    misma de siempre: todas las columnas y todas las filas.
+    """
     conn = legacy.connection
     _require_business_table(conn)
     conn.execute(text("INSERT INTO business (name, last_quote_number) VALUES ('Negocio B', 0)"))
+    command.downgrade(alembic_config, BUSINESS_REVISION)
     before = _take_snapshot(conn)
 
     # FR-010: revertir mezclaría los datos de los dos negocios en uno solo.
@@ -638,3 +648,140 @@ def test_borrar_un_negocio_con_datos_falla(fk_connection: Connection) -> None:
     # El negocio 2 de la fixture tiene producto, variante y cotización.
     with pytest.raises(IntegrityError):
         fk_connection.execute(text("DELETE FROM business WHERE id = 2"))
+
+
+# PED-118, parte A: enlaces del catálogo y origen de la cotización (research R7 y R11)
+
+CATALOG_LINK_COLUMNS = {
+    "id",
+    "business_id",
+    "token_hash",
+    "channel",
+    "chat_ref",
+    "customer_username",
+    "created_at",
+    "expires_at",
+    "quote_count",
+}
+NEW_QUOTE_COLUMNS = {"origin", "order_key", "catalog_link_id"}
+
+
+def _insert_numbered_quote(connection: Connection, number: int, ai_outcome: str) -> None:
+    connection.execute(
+        text(
+            "INSERT INTO quote (business_id, number, status, customer_message, created_at, "
+            "ai_outcome, delivery_date_needs_review, delivery_time_needs_review, "
+            "delivery_mode_needs_review) VALUES (1, :number, 'borrador', 'mensaje', "
+            "'2026-12-23 10:00:00', :ai_outcome, 0, 0, 0)"
+        ),
+        {"number": number, "ai_outcome": ai_outcome},
+    )
+
+
+def _insert_link(connection: Connection, **values: object) -> None:
+    row = {
+        "token_hash": "a" * 64,
+        "channel": "telegram",
+        "chat_ref": "555",
+        "quote_count": 0,
+        **values,
+    }
+    connection.execute(
+        text(
+            "INSERT INTO catalog_link (business_id, token_hash, channel, chat_ref, "
+            "customer_username, created_at, expires_at, quote_count) VALUES (1, :token_hash, "
+            ":channel, :chat_ref, NULL, '2026-12-23 10:00:00', '2026-12-24 09:00:00', "
+            ":quote_count)"
+        ),
+        row,
+    )
+
+
+def test_la_migracion_crea_los_enlaces_del_catalogo(connection: Connection) -> None:
+    inspector = inspect(connection)
+
+    assert "catalog_link" in inspector.get_table_names()
+    columns = {column["name"] for column in inspector.get_columns("catalog_link")}
+    assert columns == CATALOG_LINK_COLUMNS
+    keys = {fk["name"]: fk for fk in inspector.get_foreign_keys("catalog_link")}
+    assert keys["fk_catalog_link_business"]["referred_table"] == "business"
+    assert keys["fk_catalog_link_business"]["options"].get("ondelete") == "RESTRICT"
+
+
+def test_la_migracion_agrega_el_origen_y_la_llave_del_pedido(connection: Connection) -> None:
+    columns = {column["name"] for column in inspect(connection).get_columns("quote")}
+
+    assert columns >= NEW_QUOTE_COLUMNS
+
+
+def test_las_cotizaciones_existentes_quedan_con_origen_mensaje(legacy: Legacy) -> None:
+    origins = legacy.connection.execute(text("SELECT origin FROM quote ORDER BY id")).scalars()
+
+    assert list(origins) == ["mensaje", "mensaje"]
+
+
+def test_la_base_admite_not_used_y_rechaza_un_resultado_desconocido(
+    connection: Connection,
+) -> None:
+    _insert_numbered_quote(connection, 1, "not_used")
+
+    with pytest.raises(IntegrityError):
+        _insert_numbered_quote(connection, 2, "desconocido")
+
+
+def test_la_base_rechaza_un_origen_desconocido(connection: Connection) -> None:
+    _insert_numbered_quote(connection, 1, "ok")
+
+    with pytest.raises(IntegrityError):
+        connection.execute(text("UPDATE quote SET origin = 'web' WHERE number = 1"))
+
+
+def test_la_base_rechaza_dos_cotizaciones_con_la_misma_llave_de_pedido(
+    connection: Connection,
+) -> None:
+    _insert_numbered_quote(connection, 1, "not_used")
+    _insert_numbered_quote(connection, 2, "not_used")
+    connection.execute(text("UPDATE quote SET order_key = 'llave' WHERE number = 1"))
+
+    with pytest.raises(IntegrityError):
+        connection.execute(text("UPDATE quote SET order_key = 'llave' WHERE number = 2"))
+
+
+@pytest.mark.parametrize("quote_count", [-1, 6])
+def test_la_base_rechaza_un_contador_del_enlace_fuera_de_0_a_5(
+    connection: Connection, quote_count: int
+) -> None:
+    with pytest.raises(IntegrityError):
+        _insert_link(connection, quote_count=quote_count)
+
+
+def test_la_base_rechaza_un_canal_desconocido(connection: Connection) -> None:
+    _insert_link(connection, channel="whatsapp")
+
+    with pytest.raises(IntegrityError):
+        _insert_link(connection, token_hash="b" * 64, channel="correo")
+
+
+def test_la_base_rechaza_dos_enlaces_con_el_mismo_hash(connection: Connection) -> None:
+    _insert_link(connection)
+
+    with pytest.raises(IntegrityError):
+        _insert_link(connection, chat_ref="777")
+
+
+def test_downgrade_de_la_parte_a_borra_lo_nuevo_y_convierte_not_used(
+    alembic_config: Config, connection: Connection
+) -> None:
+    assert "catalog_link" in inspect(connection).get_table_names(), "falta la migración"
+    _insert_numbered_quote(connection, 1, "not_used")
+    _insert_numbered_quote(connection, 2, "ok")
+
+    command.downgrade(alembic_config, BUSINESS_REVISION)
+
+    inspector = inspect(connection)
+    assert "catalog_link" not in inspector.get_table_names()
+    columns = {column["name"] for column in inspector.get_columns("quote")}
+    assert not columns & NEW_QUOTE_COLUMNS
+    outcomes = connection.execute(text("SELECT ai_outcome FROM quote ORDER BY number")).scalars()
+    # El CHECK anterior no admite not_used: la cotización del catálogo queda como «disabled».
+    assert list(outcomes) == ["disabled", "ok"]

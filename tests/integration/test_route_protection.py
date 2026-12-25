@@ -21,7 +21,7 @@ from sqlmodel import Session
 
 from app.config import Settings
 from app.db import get_session
-from app.security import PUBLIC_PATHS
+from app.security import PUBLIC_PATHS, PUBLIC_PREFIXES
 from app.services.identity import get_identity_provider
 from tests.doubles import FailingSession, FakeIdentityProvider
 
@@ -35,6 +35,12 @@ EXPECTED_PUBLIC = {
     # PED-93: Telegram no tiene sesión; lo protege su token secreto (constitución, principio VI).
     "/telegram/webhook",
 }
+# PED-118 (research R8): las páginas del catálogo las protege el token del enlace, no la sesión.
+EXPECTED_PUBLIC_PREFIXES = ("/pedir/",)
+
+
+def _is_public(path: str) -> bool:
+    return path in EXPECTED_PUBLIC or path.startswith(EXPECTED_PUBLIC_PREFIXES)
 
 
 def _failing_session() -> Iterator[Session]:
@@ -78,6 +84,10 @@ def test_la_lista_de_rutas_publicas_es_la_esperada() -> None:
     assert set(PUBLIC_PATHS) == EXPECTED_PUBLIC
 
 
+def test_la_lista_de_prefijos_publicos_es_la_esperada() -> None:
+    assert PUBLIC_PREFIXES == EXPECTED_PUBLIC_PREFIXES
+
+
 def test_toda_ruta_pasa_por_el_mecanismo_de_dependencias(production_app: FastAPI) -> None:
     # Las rutas que no son APIRoute (add_route, mount, StaticFiles, documentación) no ejecutan
     # require_owner: en producción no debe haber ninguna.
@@ -92,7 +102,7 @@ def test_toda_ruta_pasa_por_el_mecanismo_de_dependencias(production_app: FastAPI
 
 def test_sin_sesion_toda_ruta_no_publica_redirige_al_login(production_app: FastAPI) -> None:
     client = TestClient(production_app, raise_server_exceptions=False)
-    routes = [(m, p) for m, p in _api_routes(production_app) if p not in EXPECTED_PUBLIC]
+    routes = [(m, p) for m, p in _api_routes(production_app) if not _is_public(p)]
     unprotected: list[str] = []
 
     for method, path in routes:
@@ -109,13 +119,34 @@ def test_sin_sesion_toda_ruta_no_publica_redirige_al_login(production_app: FastA
 
 def test_sin_sesion_las_rutas_publicas_no_redirigen_al_login(production_app: FastAPI) -> None:
     client = TestClient(production_app, raise_server_exceptions=False)
-    routes = [(m, p) for m, p in _api_routes(production_app) if p in EXPECTED_PUBLIC]
+    routes = [(m, p) for m, p in _api_routes(production_app) if _is_public(p)]
     redirected: list[str] = []
 
     for method, path in routes:
-        response = client.request(method, path, follow_redirects=False)
+        response = client.request(method, _concrete_path(path), follow_redirects=False)
         if response.headers.get("location", "").startswith("/login"):
             redirected.append(f"{method} {path}")
 
-    assert {path for _, path in routes} == EXPECTED_PUBLIC
+    exact = {path for _, path in routes if not path.startswith(EXPECTED_PUBLIC_PREFIXES)}
+    assert exact == EXPECTED_PUBLIC
+    assert ("GET", "/pedir/{token}") in routes
     assert redirected == []
+
+
+def test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico(production_app: FastAPI) -> None:
+    """PED-118, ciclo A8 (j), RD-2: lo que va bajo `/pedir/` es público, así que la gestión nunca
+    puede quedar debajo. Las únicas rutas bajo un prefijo público son las del catálogo.
+
+    Regresión: pasaba desde A7a. Sensibilidad verificada por mutación el 2026-12-24: con
+    `"/productos"` en `PUBLIC_PREFIXES`, falla con `AssertionError: assert {'/pedir/{tok...uct_id}',
+    ...} == {'/pedir/{tok...oken}/pedido'}`.
+    """
+    under_prefix = {
+        path for _, path in _api_routes(production_app) if path.startswith(PUBLIC_PREFIXES)
+    }
+
+    assert under_prefix == {
+        "/pedir/{token}",
+        "/pedir/{token}/pedido",
+        "/pedir/{token}/listo/{order_key}",
+    }

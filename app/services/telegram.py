@@ -18,12 +18,22 @@ class TelegramBot:
         self._token = token
         self._transport = transport
 
-    async def send_message(self, chat_id: int, text: str) -> None:
-        """Envía `text` al chat `chat_id`, en texto plano (sin `parse_mode`, D6)."""
+    async def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: dict[str, object] | None = None,
+    ) -> None:
+        """Envía `text` al chat `chat_id`, en texto plano (sin `parse_mode`, D6).
+
+        `reply_markup` adjunta un teclado, como el botón «Ver catálogo» (PED-118); sin él, el
+        cuerpo no lleva esa clave.
+        """
+        payload: dict[str, object] = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         async with httpx2.AsyncClient(
             base_url=API_URL, transport=self._transport, timeout=_TIMEOUT_SECONDS
         ) as client:
-            response = await client.post(
-                f"/bot{self._token}/sendMessage", json={"chat_id": chat_id, "text": text}
-            )
+            response = await client.post(f"/bot{self._token}/sendMessage", json=payload)
             response.raise_for_status()
