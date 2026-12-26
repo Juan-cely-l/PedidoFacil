@@ -346,7 +346,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
 
 ### Ciclo B3: las páginas del dueño (FR-015, FR-019, RD-2)
 
-- [ ] T041 [US3] Rojo: esqueleto de `app/routers/sections.py` y sus plantillas `app/templates/sections/*.html`, con los estilos actuales de las páginas de productos (sin adelantar PED-119). Pruebas en `tests/integration/test_section_pages.py`:
+- [x] T041 [US3] Rojo: esqueleto de `app/routers/sections.py` y sus plantillas `app/templates/sections/*.html`, con los estilos actuales de las páginas de productos (sin adelantar PED-119). Pruebas en `tests/integration/test_section_pages.py`:
   - (a) `GET /secciones` lista en orden, con el formulario para crear, «Subir», «Bajar», «Renombrar» y «Eliminar» en cada una;
   - (b) `POST /secciones` crea y redirige (303); un nombre inválido responde 422 y uno repetido 409, con el mensaje junto al campo y lo escrito conservado;
   - (c) `POST /secciones/{id}` renombra con las mismas reglas;
@@ -358,7 +358,8 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   - (h) `/productos` enlaza a `/secciones`.
 
   La prueba existente `test_sin_sesion_toda_ruta_no_publica_redirige_al_login` cubre las rutas nuevas sin cambiarla: su `_concrete_path` cambia `{section_id:int}` por `1` como cualquier otro parámetro (se comprueba en este ciclo). Fallo esperado: `NotImplementedError`.
-- [ ] T041b [US3] ⛔ ALTO del rojo B3. Commit. Verde. Commit. Mutaciones.
+- [x] T041b [US3] ⛔ ALTO del rojo B3. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 42c6e3a rojo (22 fallan: 20 por `NotImplementedError` y 2 por aserción, el selector del detalle y el enlace desde `/productos`), 45a6773 verde. Decisiones del autor en el ALTO: la sección 21 responde 409; un id no numérico en `/secciones/orden` responde 404 y una dirección desconocida 422; la confirmación sin productos dice «Esta sección no tiene productos.». En el verde, la prueba de la confirmación busca su formulario dentro de `<main>` (la barra trae «Cerrar sesión»). Las dos pruebas de RD-2 que pasaban desde el esqueleto se verificaron por mutación (sin `include_router` y con `/secciones` en `PUBLIC_PREFIXES`). Suite 1382 pasan y 13 omitidas (99,72 %); con PostgreSQL 18.7 local, 1395 pasan.
 
 ### Ciclo B4: el catálogo agrupado (escenarios 1 a 4, FR-021, FR-022, FR-023, RD-3)
 

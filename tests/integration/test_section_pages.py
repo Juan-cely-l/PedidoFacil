@@ -369,7 +369,12 @@ def test_la_lista_de_productos_enlaza_a_las_secciones(client: TestClient) -> Non
 def test_la_prueba_de_rutas_protegidas_cubre_las_rutas_de_secciones(
     production_settings: Settings,
 ) -> None:
-    """Regresión: pasa desde el esqueleto; se verifica por mutación después del verde."""
+    """Regresión: pasa desde el esqueleto.
+
+    Sensibilidad verificada por mutación el 2026-12-26: sin `include_router(sections.router)` en
+    `app/main.py`, falla con `AssertionError` («Extra items in the left set»: las rutas de
+    `/secciones`).
+    """
     from app.main import create_app  # noqa: PLC0415  (app.main crea la app al importarse)
 
     routes = set(_api_routes(create_app(production_settings)))
@@ -387,7 +392,11 @@ def test_la_prueba_de_rutas_protegidas_cubre_las_rutas_de_secciones(
 
 
 def test_las_rutas_de_secciones_exigen_sesion(anonymous_client: TestClient) -> None:
-    """Regresión: pasa desde el esqueleto; se verifica por mutación después del verde."""
+    """Regresión: pasa desde el esqueleto.
+
+    Sensibilidad verificada por mutación el 2026-12-26: con `"/secciones"` en `PUBLIC_PREFIXES`
+    (`app/security.py`), falla con «GET /secciones, assert 200 == 303».
+    """
     for method, path in [
         ("GET", "/secciones"),
         ("POST", "/secciones"),
