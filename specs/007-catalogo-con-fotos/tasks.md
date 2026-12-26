@@ -367,7 +367,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   - (a) escenario 1: las secciones en el orden del dueño, cada una con su título y su ancla `#s-{id}`, y una fila de saltos con un enlace por sección;
   - (b) escenario 2: los productos sin sección, al final, bajo «Otros» (`#s-otros`);
   - (c) escenario 3: sin ningún producto disponible con sección, una sola lista sin títulos ni saltos (como hoy);
-  - (d) escenario 4: una sección sin productos disponibles no aparece, ni en los títulos ni en los saltos, aunque tenga productos desactivados o un producto con todas sus presentaciones desactivadas;
+  - (d) escenario 4: una sección sin productos disponibles no aparece, ni en los títulos ni en los saltos, aunque tenga productos desactivados. C1: un producto activo con todas sus presentaciones desactivadas se cotiza como producto (R10 de la spec 002), así que su sección **sí** aparece, con un solo «Agregar» a su precio (decisión del autor del 2026-12-26);
   - (e) FR-021: el catálogo de un enlace solo agrupa con las secciones de su negocio;
   - (f) RD-3: por cada sección, una regla con `:target` y `:has()` marca en guayaba su salto cuando el `:target` es la sección o una tarjeta dentro de ella (la redirección sin HTMX a `#p-{id}`); los títulos llevan `scroll-margin-top`; sin JavaScript;
   - (g) FR-022 y FR-023 con secciones: dos productos de secciones distintas se piden en 5 toques, con y sin HTMX, y el catálogo sigue con un solo botón principal;
