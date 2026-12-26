@@ -243,7 +243,11 @@ def test_escenario_2_los_productos_sin_seccion_van_al_final_en_otros(
 def test_escenario_3_sin_productos_disponibles_con_seccion_una_sola_lista(
     client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
 ) -> None:
-    """Pasa desde el rojo: es el catálogo de hoy. Se verifica por mutación después del verde."""
+    """Pasaba desde el rojo: es el catálogo de antes de las secciones. Sensibilidad verificada
+    por mutación el 2026-12-26: sin el `return ()` de `_groups` en `catalog_orders.py` cuando
+    ningún producto disponible tiene sección, falla con «assert [('s-otros', 'Otros', [2, 1])]
+    == []».
+    """
     galleta = _product(page_app, "Galleta")
     _section(page_app, "Vacía")
     _section(page_app, "Galletas", galleta)
