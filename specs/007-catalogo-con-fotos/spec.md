@@ -229,7 +229,10 @@ cambiar la página ni la lógica de la cotización.
 - **FR-018**: Las fotos DEBEN conservarse entre despliegues. Dónde se guardan lo decide el
   [ADR 0008](../../docs/adr/0008-almacenamiento-de-fotos.md).
 - **FR-019**: Las secciones son de cada negocio: nombre obligatorio de hasta 50 caracteres, único
-  dentro del negocio, y un orden que elige el dueño. Un producto tiene como máximo una sección.
+  dentro del negocio, y un orden que elige el dueño. Un producto tiene como máximo una sección. Un
+  negocio tiene como máximo 20 secciones; al llegar al límite, crear otra se rechaza con un mensaje
+  que dice qué hacer (cambio aprobado por Juan Esteban el 2026-12-25: más saltos no caben con
+  comodidad en la fila de 360 px, y sin límite un formulario admite crear miles).
 
 **Canales y negocios**
 

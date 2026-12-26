@@ -424,6 +424,73 @@ misma transacción (escenario 5), por código y no con `ON DELETE SET NULL`, por
 El catálogo agrupa por el orden de las secciones, deja «Otros» al final y no muestra secciones
 vacías. Los saltos a cada sección son anclas sin JavaScript.
 
+**Ampliación del diseño de la parte B** (aprobada por el autor el 2026-12-25):
+
+- **Por qué no `ON DELETE SET NULL`**: sin lista de columnas, `SET NULL` pone en `NULL` todas las
+  columnas de la llave, también `business_id`, que es `NOT NULL`, y el borrado fallaría. PostgreSQL
+  admite desde la versión 15 una lista de columnas, `SET NULL [ ( column_name [, ... ] ) ]`, solo
+  para `ON DELETE` («Allow foreign key ON DELETE SET actions to affect only specified columns»,
+  https://www.postgresql.org/docs/release/15.0/, y la sintaxis en
+  https://www.postgresql.org/docs/18/sql-createtable.html, consultados el 2026-12-25), así que
+  `ON DELETE SET NULL (section_id)` funcionaría en producción. Se descarta igual por la paridad con
+  las pruebas: SQLite describe `SET NULL` sobre «the child key columns» sin lista de columnas
+  (https://www.sqlite.org/foreignkeys.html, consultado el 2026-12-25), y SQLite 3.54.1, el de la
+  suite, rechaza `ON DELETE SET NULL (section_id)` con un error de sintaxis (comprobado el
+  2026-12-25). Una llave distinta en cada base rompería la comparación de los modelos con la
+  migración y dejaría el escenario 5 probado solo en PostgreSQL. Por eso eliminar es por código, en
+  una transacción: primero los productos a `NULL`, luego la sección.
+- **El nombre**: se limpia de espacios, es obligatorio y tiene hasta 50 caracteres (`SectionInput`).
+  `name_key` sale de `normalize_key`, y `SectionInput` valida también que `name_key` quepa en 50,
+  con el mismo mensaje de largo: `casefold()` puede alargar el texto («ß» → «ss», «ﬁ» → «fi»), y un
+  nombre de 50 caracteres daría una clave más larga que su columna en PostgreSQL (el mismo problema
+  en productos y presentaciones es PED-120, fuera de esta parte). El servicio no consulta antes de
+  guardar: el choque de `UNIQUE (business_id, name_key)` lo detecta
+  la base, y el `IntegrityError` se convierte en `DuplicateSectionError` con rollback; cualquier
+  otro `IntegrityError` se vuelve a lanzar, como en `catalog_orders`. Renombrar una sección a su
+  propio nombre con otras mayúsculas o tildes se permite, porque la fila es la misma. Descartado:
+  consultar antes y confiar en esa consulta (dos pedidos simultáneos pasarían los dos).
+- **El orden**: botones «Subir» y «Bajar», cada uno un `POST /secciones/orden` con `section_id` y
+  `direction`, con Post/Redirect/Get. Intercambia con la vecina y renumera 1…n en una sola
+  transacción. Sin `UNIQUE (business_id, position)`: el intercambio la violaría a mitad de camino y
+  exigiría una restricción diferible. Descartado: arrastrar (exige JavaScript propio y se usa mal en
+  el celular y con lector de pantalla) y escribir el número de posición (más fácil equivocarse).
+- **Eliminar**: `GET /secciones/{id}/eliminar` muestra la confirmación con cuántos productos
+  quedarán sin sección, y su `POST` elimina. Descartado: el diálogo `confirm()` de JavaScript.
+- **Asignar**: en el detalle del producto, un selector con «Sin sección» y las secciones del
+  negocio, y «Guardar» (`POST /productos/{id}/seccion`), sin depender de PED-97. Una sección o un
+  producto de otro negocio responde 404, igual que uno inexistente (FR-021); la llave compuesta lo
+  impide también en la base.
+- **El catálogo agrupado**: `catalog_view` arma los grupos en el servicio: las secciones en su
+  orden (posición y, a igualdad, id), «Otros» al final, y solo las que tienen algún producto
+  disponible (escenario 4: se cuenta con `list_quotable_items`, no con los productos de la
+  sección). Sin ningún producto disponible con sección, una sola lista sin títulos (escenario 3).
+  Los títulos llevan el ancla `#s-{id}` (`#s-otros` para «Otros»), y la fila de saltos aparece
+  con dos grupos o más: con uno solo no hay a dónde saltar.
+- **La sección activa en guayaba (RD-3)** (aprobado por el autor el 2026-12-25): sin JavaScript se
+  marca la sección **a la que se saltó**, con `:target` y `:has()`. Cada sección es un
+  `<section id="s-{id}">` con su título y sus tarjetas, y la plantilla genera por cada una la regla
+  `main:has(#s-{id}:target, #s-{id} :target) a[href="#s-{id}"]`: marca el salto a la sección y
+  también la sección que contiene la tarjeta `#p-{id}` a la que vuelve la redirección sin HTMX. Los
+  títulos llevan `scroll-margin-top` para que la barra fija no los tape. Lo que no se puede sin
+  JavaScript es seguir la sección visible al desplazarse (el prototipo lo hace con un `onscroll`).
+  Con HTMX, el primer toque pierde la marca, porque `hx-push-url` cambia la dirección y el `:target`
+  deja de existir; se acepta: el salto es opcional y el título de cada sección se ve al llegar.
+- **Las rutas del dueño**: `app/routers/sections.py`, con el convertidor `{section_id:int}` en la
+  ruta y no solo el tipo del parámetro: con solo el tipo, si `/secciones/{section_id}` se declara
+  antes, `POST /secciones/orden` coincide con ella y FastAPI responde 422 en vez de pasar a la ruta
+  siguiente; con el convertidor, «orden» no coincide. El negocio sale solo de `BusinessIdDep`; la guarda de
+  PED-112 no se amplía. Todas exigen sesión, y `test_sin_sesion_toda_ruta_no_publica_redirige_al_login`
+  las cubre sin cambiarla.
+- **Límite de secciones**: 20 por negocio (FR-019, aprobado por el autor el 2026-12-25). Al
+  llegar al límite, crear otra se rechaza con `SectionLimitError` y el mensaje «Ya tienes 20
+  secciones, el máximo. Elimina una que no uses para crear otra.». Se comprueba en el servicio,
+  contando las secciones del negocio antes de guardar. **Riesgo aceptado** (autor, 2026-12-25):
+  dos creaciones simultáneas podrían pasar las dos la cuenta y dejar 21. Con un solo dueño por
+  negocio, que crea secciones de a una desde su página, no ocurre en la práctica, y una sección de
+  más no rompe nada: el catálogo la muestra igual. No se agrega bloqueo (como el `UPDATE … RETURNING`
+  del contador de enlaces) porque sumaría complejidad sin un caso real; se revisa si un negocio llega
+  a tener varios administradores.
+
 ### R14. Fotos (historia 2, ADR 0008)
 
 - **Tabla `product_photo`**: `(id, business_id, product_id, content BYTEA, media_type, photo_key)`,

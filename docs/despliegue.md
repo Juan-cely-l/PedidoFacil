@@ -334,6 +334,43 @@ Render.
   enlace admite como máximo 5 cotizaciones. La misma página indica que la retención depende del
   plan (14 días en *Pro*).
 
+## Despliegue de PED-118, parte B (secciones)
+
+La parte B trae la migración `6961773b42b3`, que es aditiva:
+
+- crea la tabla `catalog_section`, con `UNIQUE (business_id, name_key)` y `UNIQUE (id,
+  business_id)`;
+- agrega a `product` la columna `section_id`, nula, con una llave compuesta
+  `(section_id, business_id)` hacia `catalog_section (id, business_id)`. Todos los productos
+  existentes quedan sin sección, así que el catálogo se ve igual que antes hasta que el dueño cree
+  la primera.
+
+Corre sola con `alembic upgrade head`, como las anteriores.
+
+Antes de integrar:
+
+1. **Crear una rama de respaldo de producción en Neon**, a partir de la rama de producción y con
+   la fecha en el nombre, como en PED-112 y en la parte A.
+2. **Desplegar sin tráfico**, por la misma razón: mientras arranca la versión nueva, la anterior
+   sigue atendiendo. Una escritura de la versión anterior no toca `section_id` y no falla.
+
+Después de desplegar, en el editor SQL de Neon sobre la rama de producción:
+
+```sql
+SELECT count(*) FROM catalog_section;                         -- 0
+SELECT count(*) FROM product WHERE section_id IS NOT NULL;    -- 0
+```
+
+Y en la app: `/health` con el commit esperado, `/secciones` vacía con el formulario para crear, y
+un enlace del catálogo que se ve como antes, en una sola lista.
+
+**Revertir la migración** (`alembic downgrade 5d0c3e7a9b21`) funciona con cualquier cantidad de
+negocios y conserva los productos, pero **pierde las secciones**: borra la tabla
+`catalog_section` y la columna `product.section_id`, así que el dueño tendría que crearlas y
+asignarlas otra vez. Como en las anteriores, el `downgrade` se ejecuta con el código de PED-118
+parte B y **antes** del rollback de Render. Si hay que recuperar las secciones, el camino es la
+rama de respaldo.
+
 ## Recuperación (rollback)
 
 | Situación | Acción | Efecto |

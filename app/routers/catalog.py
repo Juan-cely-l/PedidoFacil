@@ -14,7 +14,8 @@ from sqlmodel import Session
 from app.db import get_session
 from app.dependencies import BusinessIdDep
 from app.models.catalog import Product, ProductInput, VariantInput, VariantKind
-from app.services import catalog
+from app.routers.sections import SECTION_NOT_FOUND_MESSAGE
+from app.services import catalog, sections
 from app.templating import templates
 
 DUPLICATE_PRODUCT_MESSAGE = "Ya existe un producto activo con ese nombre"
@@ -46,6 +47,12 @@ class VariantForm(BaseModel):
     value: str = ""
     # Vacío: la variante usa el precio del producto.
     price: str = ""
+
+
+class SectionChoiceForm(BaseModel):
+    """La sección elegida en el detalle; vacía (FastAPI la lee como ausente) es «Sin sección»."""
+
+    section_id: int | None = None
 
 
 def _field_errors(error: ValidationError) -> dict[str, str]:
@@ -127,7 +134,9 @@ def product_detail(
 ) -> HTMLResponse:
     """Detalle del producto con sus variantes y el formulario para agregar una."""
     product = _get_product_or_404(session, product_id, business_id=business_id)
-    return _detail(request, product, VariantForm().model_dump(), {})
+    return _detail(
+        request, session, product, VariantForm().model_dump(), {}, business_id=business_id
+    )
 
 
 @router.post(
@@ -154,7 +163,13 @@ def add_variant(
     except ValidationError as error:
         product = _get_product_or_404(session, product_id, business_id=business_id)
         return _detail(
-            request, product, form, _field_errors(error), status.HTTP_422_UNPROCESSABLE_CONTENT
+            request,
+            session,
+            product,
+            form,
+            _field_errors(error),
+            business_id=business_id,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     try:
         catalog.add_variant(session, product_id, data, business_id=business_id)
@@ -163,8 +178,39 @@ def add_variant(
     except catalog.DuplicateVariantError:
         product = _get_product_or_404(session, product_id, business_id=business_id)
         return _detail(
-            request, product, form, {"value": DUPLICATE_VARIANT_MESSAGE}, status.HTTP_409_CONFLICT
+            request,
+            session,
+            product,
+            form,
+            {"value": DUPLICATE_VARIANT_MESSAGE},
+            business_id=business_id,
+            status_code=status.HTTP_409_CONFLICT,
         )
+    return RedirectResponse(
+        request.app.url_path_for("product_detail", product_id=product_id),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.post(
+    "/{product_id}/seccion",
+    status_code=status.HTTP_303_SEE_OTHER,
+    responses={status.HTTP_404_NOT_FOUND: {"description": "El producto o la sección no existe"}},
+)
+def assign_section(
+    request: Request,
+    session: SessionDep,
+    business_id: BusinessIdDep,
+    product_id: int,
+    submitted: Annotated[SectionChoiceForm, Form()],
+) -> Response:
+    """Pone el producto en una sección, o sin sección (FR-015, PED-118 parte B)."""
+    try:
+        sections.assign_section(session, product_id, submitted.section_id, business_id=business_id)
+    except catalog.ProductNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
+    except sections.SectionNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, SECTION_NOT_FOUND_MESSAGE) from error
     return RedirectResponse(
         request.app.url_path_for("product_detail", product_id=product_id),
         status_code=status.HTTP_303_SEE_OTHER,
@@ -179,11 +225,14 @@ def _get_product_or_404(session: Session, product_id: int, *, business_id: int) 
         raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
 
 
-def _detail(
+def _detail(  # noqa: PLR0913  (el detalle reúne el producto, sus variantes y las secciones)
     request: Request,
+    session: Session,
     product: Product,
     variant_form: dict[str, Any],
     variant_errors: dict[str, str],
+    *,
+    business_id: int,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     """Detalle del producto; el precio efectivo de cada variante lo calcula el servicio."""
@@ -194,6 +243,7 @@ def _detail(
         "catalog/detail.html",
         {
             "product": product,
+            "sections": sections.list_sections(session, business_id=business_id),
             "variant_rows": rows,
             "variant_kinds": list(VariantKind),
             "form": variant_form,

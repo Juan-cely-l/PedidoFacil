@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Eliminar {{ section.name }} · PedidoFácil{% endblock %}
+{% block content %}
+<article>
+  <header><h1>¿Eliminar la sección «{{ section.name }}»?</h1></header>
+  <p>
+    {% if products == 0 %}Esta sección no tiene productos.
+    {% elif products == 1 %}1 producto quedará sin sección y se verá en «Otros».
+    {% else %}{{ products }} productos quedarán sin sección y se verán en «Otros».
+    {% endif %}
+  </p>
+  <footer>
+    <form method="post" action="/secciones/{{ section.id }}/eliminar">
+      <button type="submit">Eliminar sección</button>
+    </form>
+    <a href="/secciones">Cancelar</a>
+  </footer>
+</article>
+{% endblock %}

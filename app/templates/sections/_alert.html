@@ -1,0 +1,2 @@
+{# Mensaje junto al campo: role="alert", ícono decorativo y texto, no solo el color (RD-4). #}
+{% macro alert(id, message) %}<small id="{{ id }}" role="alert"><span aria-hidden="true">⚠️</span> {{ message }}</small>{% endmacro %}

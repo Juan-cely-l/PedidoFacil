@@ -33,6 +33,7 @@ from app.models.quote import (
 )
 from app.repositories import catalog_links as link_repository
 from app.repositories import quotes as quote_repository
+from app.repositories import sections as section_repository
 from app.services import catalog
 
 logger = logging.getLogger("pedidofacil.catalog_orders")
@@ -257,14 +258,31 @@ class CatalogProduct:
     options: tuple[CatalogOption, ...]
 
 
+OTHERS_ANCHOR = "s-otros"
+OTHERS_TITLE = "Otros"
+
+
+@dataclass(frozen=True)
+class CatalogGroup:
+    """Un grupo del catálogo agrupado: una sección con productos disponibles, u «Otros» (R13)."""
+
+    anchor: str
+    title: str
+    products: tuple[CatalogProduct, ...]
+
+
 @dataclass(frozen=True)
 class CatalogView:
     """Lo que muestra la página: el catálogo con las cantidades elegidas, y la selección con su
-    total del catálogo vigente (escenario 4)."""
+    total del catálogo vigente (escenario 4).
+
+    `groups` vacío es una sola lista sin títulos (historia 3, escenario 3).
+    """
 
     products: tuple[CatalogProduct, ...]
     selection: CatalogSelection
     priced: PricedSelection
+    groups: tuple[CatalogGroup, ...] = ()
 
     @property
     def at_limit(self) -> bool:
@@ -324,7 +342,37 @@ def catalog_view(session: Session, selection: CatalogSelection, *, business_id: 
         name = options[0].label.partition(" — ")[0]
         products.append(CatalogProduct(product_id, name, options))
     priced = price_selection(session, selection, business_id=business_id)
-    return CatalogView(tuple(products), selection, priced)
+    groups = _groups(session, products, business_id=business_id)
+    return CatalogView(tuple(products), selection, priced, groups)
+
+
+def _groups(
+    session: Session, products: list[CatalogProduct], *, business_id: int
+) -> tuple[CatalogGroup, ...]:
+    """Las secciones del negocio en su orden, solo con productos disponibles, y «Otros» al final.
+
+    Solo cuenta lo que ya es cotizable (escenario 4, C1): una sección sin productos disponibles
+    no aparece. Sin ningún producto disponible con sección, ningún grupo (escenario 3).
+    """
+    placed = section_repository.product_sections(session, business_id=business_id)
+    by_section: dict[int, list[CatalogProduct]] = {}
+    others: list[CatalogProduct] = []
+    for product in products:
+        section_id = placed.get(product.product_id)
+        if section_id is None:
+            others.append(product)
+        else:
+            by_section.setdefault(section_id, []).append(product)
+    if not by_section:
+        return ()
+    groups = [
+        CatalogGroup(f"s-{section.id}", section.name, tuple(by_section[section.id]))
+        for section in section_repository.list_sections(session, business_id=business_id)
+        if section.id in by_section
+    ]
+    if others:
+        groups.append(CatalogGroup(OTHERS_ANCHOR, OTHERS_TITLE, tuple(others)))
+    return tuple(groups)
 
 
 def _option(item: QuotableItem, quantities: dict[str, int]) -> CatalogOption:

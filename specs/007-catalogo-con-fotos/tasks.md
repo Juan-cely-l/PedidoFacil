@@ -302,12 +302,104 @@ a su chat (por Telegram o por el canal de prueba) y el dueño recibe el aviso.
 
 # Parte B: secciones (historia 3), en su propio PR
 
-- [ ] T037 [US3] Rojo: modelo `CatalogSection`, `product.section_id`, migración y pruebas de migración (SQLite y PostgreSQL local).
-- [ ] T038 [US3] ⛔ ALTO, verde y commit.
-- [ ] T039 [US3] Rojo: servicio de secciones (crear, renombrar, ordenar, eliminar dejando los productos sin sección y rechazar un nombre repetido sin contar mayúsculas ni tildes, escenarios 5 y 6) en `tests/unit/test_sections.py`.
-- [ ] T040 [US3] ⛔ ALTO, verde y commit.
-- [ ] T041 [US3] Rojo: páginas del dueño `/secciones…` y `/productos/{id}/seccion` (protegidas; la prueba de RD-2 las cubre sola) y el catálogo agrupado (escenarios 1 a 4: orden, «Otros» al final, sin título con una sola lista, sin secciones vacías, saltos por ancla).
-- [ ] T042 [US3] ⛔ ALTO, verde, mutaciones, cierre, push y PR del autor.
+**Rama**: `feature/PED-118-catalogo-secciones`, desde `main` con la parte A (0665944). Mismo
+proceso que la parte A: cada ciclo con su rojo (esqueletos con `NotImplementedError`, nunca un
+fallo de importación), su ⛔ ALTO, su verde con la suite completa y la mutación de las pruebas sin
+rojo natural. Línea base: 1321 pasan y 8 se omiten (99,69 %).
+
+**Objetivo**: el dueño crea secciones con sus palabras, las ordena y pone cada producto en una; el
+cliente ve el catálogo agrupado en ese orden, con «Otros» al final, y salta a una sección con un
+toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
+
+### Ciclo B1: modelo y migración (FR-019, FR-021, R13)
+
+- [x] T037 [US3] Rojo: el modelo `CatalogSection` en `app/models/section.py` (sin migración) y `Product.section_id` con su llave compuesta. Pruebas en `tests/integration/test_migrations.py`:
+  - (a) `test_migraciones_coinciden_con_los_modelos` ya existe y debe fallar por las diferencias;
+  - (b) `upgrade` crea `catalog_section` con sus columnas, y `product.section_id` nulo: los productos existentes quedan sin sección;
+  - (c) `UNIQUE (business_id, name_key)` rechaza el mismo nombre en un negocio y lo admite en otro;
+  - (d) con `PRAGMA foreign_keys = ON`, la llave compuesta rechaza que un producto apunte a una sección de otro negocio;
+  - (e) `downgrade` borra la tabla y la columna, y conserva los productos.
+
+  En `tests/integration/test_migrations_postgres.py` (se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte B en PostgreSQL 18 local; (g) un nombre de 50 caracteres con tildes cabe en `name` y en `name_key` (SQLite no aplica el largo de `VARCHAR`, principio II); (h) la migración crea en PostgreSQL la llave compuesta: asignar la sección de otro negocio falla en la base, sin pasar por el servicio. (h) es parte de probar el DDL de la migración en PostgreSQL; la regla de la llave también se prueba en SQLite, en (d).
+
+  Fallo esperado: la tabla y la columna no existen y la comparación con los modelos reporta diferencias.
+- [x] T038 [US3] ⛔ ALTO del rojo B1. Commit `test(PED-118): …`. Verde: la migración aditiva `migrations/versions/2026122x_<rev>_secciones_del_catalogo.py`, con `batch_alter_table` para SQLite. Correr (f) a (h) en PostgreSQL 18 local con Podman, con `TEST_POSTGRES_URL` solo como variable del comando, y apagar Podman al terminar. Commit `feat(PED-118): …`. Mutación de lo que pase sin rojo natural.
+  - **Hecho**: 26f49dc rojo (6 fallan en SQLite y 3 en PostgreSQL, por aserción), 72d0583 verde (migración `6961773b42b3`, con `batch_alter_table`; ida y vuelta upgrade → downgrade → upgrade sin diferencias con los modelos en SQLite y en PostgreSQL 18.7). Ninguna prueba pasó sin rojo natural: sin mutaciones.
+
+### Ciclo B2: el servicio de secciones (escenarios 5 y 6, FR-019, FR-021)
+
+- [x] T039 [US3] Rojo: esqueletos de `app/services/sections.py` (`list_sections`, `create_section`, `rename_section`, `move_section`, `delete_section`, `assign_section`; `DuplicateSectionError` y `SectionNotFoundError`), `app/repositories/sections.py` y `SectionInput` en `app/models/section.py`. Pruebas en `tests/unit/test_sections.py`:
+  - (a) crear: el nombre se limpia de espacios, va al final del orden y `name_key` sale de `normalize_key`;
+  - (b) nombre vacío, de solo espacios o de 51 caracteres, o de 50 cuyo `name_key` pasa de 50 (50 «ß» dan 100 «s»): rechazado al crear y al renombrar con el mensaje de largo, sin guardar nada;
+  - (c) escenario 6: «tortas» o «Tórtas» con una «Tortas» ya creada se rechaza al crear y al renombrar otra; renombrar «Tortas» a «TORTAS» se permite;
+  - (d) el choque lo garantiza la base: el servicio no consulta antes de guardar; el `IntegrityError` de `UNIQUE (business_id, name_key)` se convierte en `DuplicateSectionError`, con rollback, y deja la sesión usable; cualquier otro `IntegrityError` se vuelve a lanzar, como en `catalog_orders`;
+  - (e) ordenar: subir y bajar intercambian con la vecina; subir la primera y bajar la última no cambian nada; las posiciones quedan 1…n;
+  - (f) escenario 5: eliminar deja sus productos sin sección, en la misma transacción, y el orden de las demás se conserva sin huecos;
+  - (g) asignar y quitar la sección de un producto;
+  - (i) FR-019: con 20 secciones, crear la 21 se rechaza con `SectionLimitError` y su mensaje, y las de otro negocio no cuentan; eliminar una libera el cupo;
+  - (j) en `tests/integration/test_sections_postgres.py` (se omite sin `TEST_POSTGRES_URL`): crear una sección de 50 «ß» contra PostgreSQL 18 local se rechaza con el mensaje de largo y nunca llega a la base como `DataError` (su `name_key` tendría 100 caracteres);
+  - (h) FR-021: un negocio no ve, renombra, ordena, elimina ni asigna secciones de otro, ni asigna una sección a un producto de otro: todo responde `SectionNotFoundError` o `ProductNotFoundError`, igual que lo inexistente.
+
+  Fallo esperado: `NotImplementedError`.
+- [x] T040 [US3] ⛔ ALTO del rojo B2. Commit. Verde. Commit. Mutación de lo que pase sin rojo natural (por ejemplo, subir la primera): evidencia en su docstring, en un commit aparte.
+  - **Hecho**: b75eaef rojo (32 por `NotImplementedError` y la de 50 «ß» en PostgreSQL), 567b486 verde, y la evidencia de la mutación de la prueba de contraste (`name_key` de 100 en la migración). El límite de 20 se cuenta antes de guardar: dos creaciones simultáneas podrían dejar 21, riesgo aceptado por el autor (research R13).
+
+### Ciclo B3: las páginas del dueño (FR-015, FR-019, RD-2)
+
+- [x] T041 [US3] Rojo: esqueleto de `app/routers/sections.py` y sus plantillas `app/templates/sections/*.html`, con los estilos actuales de las páginas de productos (sin adelantar PED-119). Pruebas en `tests/integration/test_section_pages.py`:
+  - (a) `GET /secciones` lista en orden, con el formulario para crear, «Subir», «Bajar», «Renombrar» y «Eliminar» en cada una;
+  - (b) `POST /secciones` crea y redirige (303); un nombre inválido responde 422 y uno repetido 409, con el mensaje junto al campo y lo escrito conservado;
+  - (c) `POST /secciones/{id}` renombra con las mismas reglas;
+  - (d) `POST /secciones/orden` con `section_id` y `direction` (`subir` o `bajar`) llega al ordenamiento (cambia el orden) y responde 303 a `/secciones`, sin chocar con `/secciones/{section_id:int}` aunque esta se declare antes;
+  - (d2) con 20 secciones, `POST /secciones` responde 409 con el mensaje del límite;
+  - (e) `GET /secciones/{id}/eliminar` pide confirmación y dice cuántos productos quedarán sin sección; `POST` elimina y redirige;
+  - (f) el detalle del producto muestra un selector de sección con «Sin sección» y «Guardar»; `POST /productos/{id}/seccion` asigna o quita y vuelve al detalle;
+  - (g) FR-021: una sección o un producto de otro negocio responde 404, igual que uno inexistente;
+  - (h) `/productos` enlaza a `/secciones`.
+
+  La prueba existente `test_sin_sesion_toda_ruta_no_publica_redirige_al_login` cubre las rutas nuevas sin cambiarla: su `_concrete_path` cambia `{section_id:int}` por `1` como cualquier otro parámetro (se comprueba en este ciclo). Fallo esperado: `NotImplementedError`.
+- [x] T041b [US3] ⛔ ALTO del rojo B3. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 42c6e3a rojo (22 fallan: 20 por `NotImplementedError` y 2 por aserción, el selector del detalle y el enlace desde `/productos`), 45a6773 verde. Decisiones del autor en el ALTO: la sección 21 responde 409; un id no numérico en `/secciones/orden` responde 404 y una dirección desconocida 422; la confirmación sin productos dice «Esta sección no tiene productos.». En el verde, la prueba de la confirmación busca su formulario dentro de `<main>` (la barra trae «Cerrar sesión»). Las dos pruebas de RD-2 que pasaban desde el esqueleto se verificaron por mutación (sin `include_router` y con `/secciones` en `PUBLIC_PREFIXES`). Suite 1382 pasan y 13 omitidas (99,72 %); con PostgreSQL 18.7 local, 1395 pasan.
+
+### Ciclo B4: el catálogo agrupado (escenarios 1 a 4, FR-021, FR-022, FR-023, RD-3)
+
+- [x] T041c [US3] Rojo: la agrupación en `catalog_view` (`app/services/catalog_orders.py`) y en `app/templates/catalog_page/catalog.html`. Pruebas en `tests/integration/test_catalog_sections.py`:
+  - (a) escenario 1: las secciones en el orden del dueño, cada una con su título y su ancla `#s-{id}`, y una fila de saltos con un enlace por sección;
+  - (b) escenario 2: los productos sin sección, al final, bajo «Otros» (`#s-otros`);
+  - (c) escenario 3: sin ningún producto disponible con sección, una sola lista sin títulos ni saltos (como hoy);
+  - (d) escenario 4: una sección sin productos disponibles no aparece, ni en los títulos ni en los saltos, aunque tenga productos desactivados. C1: un producto activo con todas sus presentaciones desactivadas se cotiza como producto (R10 de la spec 002), así que su sección **sí** aparece, con un solo «Agregar» a su precio (decisión del autor del 2026-12-26);
+  - (e) FR-021: el catálogo de un enlace solo agrupa con las secciones de su negocio;
+  - (f) RD-3: por cada sección, una regla con `:target` y `:has()` marca en guayaba su salto cuando el `:target` es la sección o una tarjeta dentro de ella (la redirección sin HTMX a `#p-{id}`); los títulos llevan `scroll-margin-top`; sin JavaScript;
+  - (g) FR-022 y FR-023 con secciones: dos productos de secciones distintas se piden en 5 toques, con y sin HTMX, y el catálogo sigue con un solo botón principal;
+  - (h) HTMX: el toque responde solo la tarjeta y la barra, como en A7a, aunque la tarjeta esté dentro de una sección.
+
+  Fallo esperado: no hay títulos, anclas ni saltos.
+- [x] T042 [US3] ⛔ ALTO del rojo B4. Commit. Verde. Commit. Mutaciones. **Cierre de la parte B**: pytest con cobertura, ruff, ruff format --check y mypy; las pruebas de PostgreSQL contra PostgreSQL 18 local; `contracts/catalog-pages.md` (rutas del dueño y el catálogo agrupado); `quickstart.md` (crear dos secciones, ordenarlas y verlas en el celular; las páginas del dueño a 360 px); `docs/despliegue.md` (la migración, su verificación y su reversión); la tabla de requisito, prueba y archivo de la historia 3, FR-019 y lo de FR-015 y FR-021 que toca a las secciones. `git push -u origin feature/PED-118-catalogo-secciones`. El PR lo abre el autor, con la rama de respaldo de Neon creada antes de fusionar.
+  - **Hecho** (2026-12-26): 9338264 rojo (14 fallan por aserción: no había grupos, saltos ni reglas `:target`; la del escenario 3 pasaba desde el rojo), 2006b1a verde, 78abc8b evidencia de la mutación del escenario 3 (sin el `return ()` de `_groups`). La fila de saltos no queda fija arriba, así que las tarjetas no necesitan `scroll-margin-top` (decisión del autor). Suite 1397 pasan y 13 omitidas (99,72 %); ruff, ruff format --check y mypy en verde; con PostgreSQL 18.7 local, 1410 pasan.
+
+  **Tabla de la parte B** (2026-12-26). «Manual» quiere decir que se verifica con
+  [quickstart.md](quickstart.md).
+
+  | Requisito | Prueba principal | Archivo |
+  |---|---|---|
+  | Historia 3, escenario 1 | `test_escenario_1_las_secciones_en_el_orden_del_dueno_con_titulo_ancla_y_salto`; `test_subir_intercambia_con_la_anterior`, `test_bajar_intercambia_con_la_siguiente`; `test_ordenar_llega_al_ordenamiento_y_redirige` | `tests/integration/test_catalog_sections.py`, `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py` |
+  | Historia 3, escenario 2 | `test_escenario_2_los_productos_sin_seccion_van_al_final_en_otros` | `tests/integration/test_catalog_sections.py` |
+  | Historia 3, escenario 3 | `test_escenario_3_sin_productos_disponibles_con_seccion_una_sola_lista` (verificada por mutación) | `tests/integration/test_catalog_sections.py` |
+  | Historia 3, escenario 4 y C1 | `test_escenario_4_una_seccion_sin_productos_disponibles_no_aparece`; `test_c1_un_producto_sin_presentaciones_activas_se_cotiza_solo_y_su_seccion_aparece` | `tests/integration/test_catalog_sections.py` |
+  | Historia 3, escenario 5 | `test_escenario_5_eliminar_deja_sus_productos_sin_seccion`, `test_eliminar_conserva_el_orden_sin_huecos`; `test_eliminar_redirige_y_deja_los_productos_sin_seccion`, `test_la_confirmacion_dice_cuantos_productos_quedaran_sin_seccion` | `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py` |
+  | Historia 3, escenario 6 | `test_escenario_6_crear_una_seccion_repetida_se_rechaza`, `test_escenario_6_renombrar_al_nombre_de_otra_se_rechaza`, `test_tras_un_nombre_repetido_la_sesion_sigue_usable`; `test_crear_una_seccion_repetida_responde_409_y_conserva_lo_escrito`; `test_el_mismo_nombre_de_seccion_se_permite_en_dos_negocios_y_no_en_uno` | `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py`, `tests/integration/test_migrations.py` |
+  | FR-015 (sección) | `test_el_detalle_del_producto_tiene_el_selector_de_seccion`, `test_asignar_y_quitar_la_seccion_desde_el_detalle`; `test_asignar_y_quitar_la_seccion_de_un_producto`. Las fotos: C | `tests/integration/test_section_pages.py`, `tests/unit/test_sections.py` |
+  | FR-019 (nombre) | `test_un_nombre_invalido_se_rechaza_con_su_mensaje`, `test_un_nombre_de_50_caracteres_se_admite`; `test_crear_con_un_nombre_invalido_responde_422_y_conserva_lo_escrito`; `test_un_nombre_de_50_caracteres_con_tildes_cabe_en_postgresql`, `test_una_seccion_de_50_ss_se_rechaza_antes_de_llegar_a_postgresql` | `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py`, `tests/integration/test_migrations_postgres.py`, `tests/integration/test_sections_postgres.py` |
+  | FR-019 (límite de 20) | `test_la_seccion_20_se_admite_y_la_21_se_rechaza_con_su_mensaje`, `test_el_limite_cuenta_solo_las_secciones_del_negocio_y_eliminar_libera_el_cupo`; `test_la_seccion_21_muestra_el_mensaje_del_limite`. Dos creaciones simultáneas: riesgo aceptado (R13) | `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py` |
+  | FR-019 (una sección por producto, orden) | `test_la_migracion_crea_las_secciones_y_la_seccion_del_producto`, `test_crear_pone_la_seccion_al_final_del_orden`, `test_subir_la_primera_y_bajar_la_ultima_no_cambian_nada` | `tests/integration/test_migrations.py`, `tests/unit/test_sections.py` |
+  | FR-021 (secciones) | `test_fr021_un_negocio_no_ve_las_secciones_de_otro`, `test_fr021_un_negocio_no_cambia_las_secciones_de_otro`, `test_fr021_no_se_asigna_la_seccion_de_otro_negocio_ni_a_un_producto_ajeno`; `test_fr021_lo_de_otro_negocio_responde_404_en_cada_ruta`; `test_fr021_el_enlace_del_negocio_2_solo_agrupa_con_sus_secciones`; `test_un_producto_no_puede_estar_en_una_seccion_de_otro_negocio` y su versión en PostgreSQL | `tests/unit/test_sections.py`, `tests/integration/test_section_pages.py`, `tests/integration/test_catalog_sections.py`, `tests/integration/test_migrations.py`, `tests/integration/test_migrations_postgres.py` |
+  | FR-022 y FR-023 con secciones | `test_fr022_dos_productos_de_secciones_distintas_se_piden_en_5_toques` (con y sin HTMX), `test_fr023_con_secciones_el_catalogo_sigue_con_un_solo_boton_principal` | `tests/integration/test_catalog_sections.py` |
+  | FR-007 con secciones | `test_cada_salto_mide_al_menos_44_px_y_no_es_un_boton`, `test_con_un_solo_grupo_hay_titulo_pero_no_fila_de_saltos`; 360 px: manual | `tests/integration/test_catalog_sections.py` |
+  | RD-2 | `test_la_prueba_de_rutas_protegidas_cubre_las_rutas_de_secciones`, `test_las_rutas_de_secciones_exigen_sesion` (verificadas por mutación); `test_sin_sesion_toda_ruta_no_publica_redirige_al_login` sin cambios | `tests/integration/test_section_pages.py`, `tests/integration/test_route_protection.py` |
+  | RD-3 | `test_rd3_cada_seccion_mostrada_tiene_su_regla_de_seccion_activa`, `test_rd3_el_guayaba_solo_va_en_lo_que_se_toca_y_en_la_seccion_activa`, `test_rd3_los_titulos_no_quedan_tapados_al_saltar_y_sin_javascript`; a la vista: manual | `tests/integration/test_catalog_sections.py` |
+  | RD-4 (páginas del dueño) | `_alert` en cada prueba de 422 y 409 | `tests/integration/test_section_pages.py` |
+  | HTMX con secciones | `test_htmx_el_toque_en_una_seccion_responde_solo_la_tarjeta_y_la_barra` | `tests/integration/test_catalog_sections.py` |
+  | Migración `6961773b42b3` | `test_downgrade_de_la_parte_b_borra_las_secciones_y_conserva_los_productos`, `test_los_productos_existentes_quedan_sin_seccion`, `test_upgrade_y_downgrade_de_la_parte_b_en_postgresql`; `test_migraciones_coinciden_con_los_modelos` | `tests/integration/test_migrations.py`, `tests/integration/test_migrations_postgres.py` |
 
 # Parte C: fotos (historia 2, ADR 0008), en su propio PR
 

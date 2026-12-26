@@ -785,3 +785,101 @@ def test_downgrade_de_la_parte_a_borra_lo_nuevo_y_convierte_not_used(
     outcomes = connection.execute(text("SELECT ai_outcome FROM quote ORDER BY number")).scalars()
     # El CHECK anterior no admite not_used: la cotización del catálogo queda como «disabled».
     assert list(outcomes) == ["disabled", "ok"]
+
+
+# PED-118, parte B, ciclo B1 (research R13, data-model parte B): las secciones del catálogo.
+
+CATALOG_LINK_REVISION = "5d0c3e7a9b21"
+CATALOG_SECTION_COLUMNS = {"id", "business_id", "name", "name_key", "position"}
+INSERT_SECTION = text(
+    "INSERT INTO catalog_section (id, business_id, name, name_key, position) "
+    "VALUES (:id, :business_id, :name, :name_key, :position)"
+)
+
+
+def _require_sections(connection: Connection) -> None:
+    assert "catalog_section" in inspect(connection).get_table_names(), "falta la migración"
+
+
+def _insert_section(connection: Connection, section_id: int, business_id: int, name: str) -> None:
+    connection.execute(
+        INSERT_SECTION,
+        {
+            "id": section_id,
+            "business_id": business_id,
+            "name": name,
+            "name_key": name.lower(),
+            "position": section_id,
+        },
+    )
+
+
+def test_la_migracion_crea_las_secciones_y_la_seccion_del_producto(connection: Connection) -> None:
+    inspector = inspect(connection)
+
+    _require_sections(connection)
+    columns = {column["name"] for column in inspector.get_columns("catalog_section")}
+    assert columns == CATALOG_SECTION_COLUMNS
+    uniques = {
+        u["name"]: u["column_names"] for u in inspector.get_unique_constraints("catalog_section")
+    }
+    assert uniques["uq_catalog_section_name"] == ["business_id", "name_key"]
+    assert uniques["uq_catalog_section_id_business"] == ["id", "business_id"]
+    section_id = next(c for c in inspector.get_columns("product") if c["name"] == "section_id")
+    assert section_id["nullable"] is True
+    keys = {fk["name"]: fk for fk in inspector.get_foreign_keys("product")}
+    assert keys["fk_product_section"]["constrained_columns"] == ["section_id", "business_id"]
+    assert keys["fk_product_section"]["referred_table"] == "catalog_section"
+    assert keys["fk_product_section"]["referred_columns"] == ["id", "business_id"]
+    # Sin ON DELETE SET NULL: pondría en NULL también business_id (research R13).
+    assert keys["fk_product_section"]["options"].get("ondelete") is None
+
+
+def test_los_productos_existentes_quedan_sin_seccion(legacy: Legacy) -> None:
+    conn = legacy.connection
+    _require_sections(conn)
+
+    sections = conn.execute(text("SELECT section_id FROM product ORDER BY id")).scalars().all()
+
+    assert sections
+    assert set(sections) == {None}
+
+
+def test_el_mismo_nombre_de_seccion_se_permite_en_dos_negocios_y_no_en_uno(
+    fk_connection: Connection,
+) -> None:
+    _require_sections(fk_connection)
+    _insert_section(fk_connection, 1, 1, "Tortas")
+    _insert_section(fk_connection, 2, 2, "Tortas")  # otro negocio: se admite
+
+    with pytest.raises(IntegrityError):
+        _insert_section(fk_connection, 3, 1, "Tortas")
+
+
+def test_un_producto_no_puede_estar_en_una_seccion_de_otro_negocio(
+    fk_connection: Connection,
+) -> None:
+    _require_sections(fk_connection)
+    _insert_section(fk_connection, 1, 1, "Tortas")
+    _insert_section(fk_connection, 2, 2, "Panes")
+    assign = text("UPDATE product SET section_id = :section_id WHERE id = 1")
+
+    fk_connection.execute(assign, {"section_id": 1})  # la sección de su negocio: se admite
+    with pytest.raises(IntegrityError):
+        fk_connection.execute(assign, {"section_id": 2})
+
+
+def test_downgrade_de_la_parte_b_borra_las_secciones_y_conserva_los_productos(
+    alembic_config: Config, connection: Connection
+) -> None:
+    _require_sections(connection)
+    _insert_coffee(connection)
+    _insert_section(connection, 1, 1, "Bebidas")
+    connection.execute(text("UPDATE product SET section_id = 1"))
+
+    command.downgrade(alembic_config, CATALOG_LINK_REVISION)
+
+    inspector = inspect(connection)
+    assert "catalog_section" not in inspector.get_table_names()
+    assert "section_id" not in {column["name"] for column in inspector.get_columns("product")}
+    assert connection.execute(text("SELECT name FROM product")).scalars().all() == ["Café"]

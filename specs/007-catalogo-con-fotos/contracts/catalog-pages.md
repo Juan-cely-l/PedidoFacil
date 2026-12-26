@@ -1,4 +1,4 @@
-# Contrato: páginas públicas del catálogo y envío por canal (parte A)
+# Contrato: páginas públicas del catálogo y envío por canal (partes A y B)
 
 `app/routers/catalog_page.py` muestra y recibe. No calcula precios, no numera y no lee
 repositorios (prueba de arquitectura, [research](../research.md) R3). Todas las rutas quedan bajo
@@ -55,3 +55,45 @@ class TelegramSender:          # envuelve a TelegramBot
 
 `TelegramBot.send_message(chat_id, text, reply_markup: dict | None = None)`: con `reply_markup` es
 un parámetro nuevo y opcional; sin él, todo sigue igual.
+
+## Parte B: secciones
+
+### Rutas del dueño (`app/routers/sections.py` y `app/routers/catalog.py`)
+
+Todas exigen la sesión del dueño (RD-2) y el negocio sale de `BusinessIdDep`. Formularios con
+Post/Redirect/Get: lo que sale bien responde `303`; lo que no, la misma página con lo escrito y el
+mensaje junto al campo, con `role="alert"`, ícono y texto (RD-4). Una sección o un producto de otro
+negocio responde `404`, igual que uno inexistente (FR-021). Las rutas con id usan el convertidor
+`{section_id:int}`: «orden» nunca se lee como una sección, y `/secciones/abc` responde `404`.
+
+| Método y ruta | Responde |
+|---|---|
+| `GET /secciones` | Las secciones en su orden; en cada una «Subir», «Bajar», «Renombrar» (con `aria-label` que nombra la sección) y el enlace «Eliminar»; arriba, el formulario para crear |
+| `POST /secciones` (`name`) | Crea al final del orden: `303` a `/secciones`. Nombre vacío, de más de 50 caracteres o cuya clave pasa de 50: `422`. Nombre repetido (sin contar mayúsculas ni tildes) o la sección 21: `409`, con su mensaje |
+| `POST /secciones/{section_id:int}` (`name`) | Renombra, con las mismas reglas y respuestas |
+| `POST /secciones/orden` (`section_id`, `direction`) | `subir` o `bajar` intercambia con la vecina: `303` a `/secciones`. Un `section_id` no numérico o ajeno: `404`; otra dirección: `422` |
+| `GET /secciones/{section_id:int}/eliminar` | La confirmación: «N productos quedarán sin sección», «1 producto quedará sin sección» o «Esta sección no tiene productos.», y el botón «Eliminar sección» |
+| `POST /secciones/{section_id:int}/eliminar` | Deja sin sección a sus productos y la borra, en una transacción: `303` a `/secciones` |
+| `POST /productos/{product_id}/seccion` (`section_id`) | Desde el detalle del producto (selector con «Sin sección» y «Guardar»). Vacío quita la sección. `303` al detalle; un producto o una sección ajena: `404`; un `section_id` no numérico: `422` |
+
+`/productos` enlaza a `/secciones`.
+
+### El catálogo agrupado (`GET /pedir/{token}`)
+
+`catalog_view` arma los grupos (`CatalogView.groups`) a partir de `list_quotable_items`: las
+secciones del negocio del enlace en su orden, solo las que tienen algún producto disponible, y
+«Otros» al final con lo que no tiene sección. Un producto activo sin presentaciones activas se
+cotiza como producto, así que su sección aparece (R10 de la spec 002). Sin ningún producto
+disponible con sección, `groups` queda vacío y la página es una sola lista, sin títulos.
+
+- Cada grupo es `<section class="seccion" id="s-{id}">` (`s-otros` para «Otros») con su `<h2>` y
+  sus tarjetas `#p-{id}`. `.seccion` lleva `scroll-margin-top`.
+- Con dos grupos o más, `<nav class="saltos" aria-label="Secciones del catálogo">` con un enlace
+  `#s-…` por grupo, de al menos 44 px de alto. Los saltos son enlaces, no botones, y la fila no
+  queda fija: se desplaza con la página.
+- **Sección activa (RD-3)**: por cada grupo, la regla
+  `main:has(#s-X:target, #s-X :target) a[href="#s-X"]` pinta su salto en guayaba (`#c4183c`;
+  `#cf2c4e` en modo oscuro). Marca la sección a la que se saltó y también la que contiene la tarjeta
+  `#p-{id}` a la que vuelve la redirección sin HTMX. Sin JavaScript; con HTMX, el primer toque
+  pierde la marca porque `hx-push-url` quita el ancla (aceptado en R13).
+- La respuesta de HTMX a un toque no cambia: la tarjeta y la barra, sin títulos ni saltos.

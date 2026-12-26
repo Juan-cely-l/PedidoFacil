@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "sections/_alert.html" import alert %}
+{% block title %}Secciones · PedidoFácil{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Secciones</h1>
+  <p>Agrupa tus productos en el catálogo. El cliente las ve en este orden, con «Otros» al final.</p>
+</hgroup>
+
+{% set creating = rejected.target == "crear" %}
+<form method="post" action="/secciones" novalidate>
+  <label>
+    Nueva sección
+    <input name="name" value="{{ rejected.name if creating else '' }}" maxlength="50" placeholder="Tortas, Panes, Bebidas…" required{% if creating %} aria-invalid="true" aria-describedby="crear-error"{% endif %}>
+    {% if creating %}{{ alert("crear-error", rejected.error) }}{% endif %}
+  </label>
+  <button type="submit">Crear sección</button>
+</form>
+
+{% if sections %}
+<ul>
+  {% for section in sections %}
+  {% set editing = rejected.target == section.id %}
+  <li data-seccion="{{ section.id }}">
+    <strong>{{ section.name }}</strong>
+    <form method="post" action="/secciones/orden">
+      <input type="hidden" name="section_id" value="{{ section.id }}">
+      <div role="group">
+        <button type="submit" name="direction" value="subir" class="secondary" aria-label="Subir {{ section.name }}">Subir</button>
+        <button type="submit" name="direction" value="bajar" class="secondary" aria-label="Bajar {{ section.name }}">Bajar</button>
+      </div>
+    </form>
+    <form method="post" action="/secciones/{{ section.id }}" novalidate>
+      <fieldset role="group">
+        <input name="name" value="{{ rejected.name if editing else section.name }}" maxlength="50" aria-label="Nuevo nombre de {{ section.name }}" required{% if editing %} aria-invalid="true" aria-describedby="seccion-{{ section.id }}-error"{% endif %}>
+        <button type="submit" aria-label="Renombrar {{ section.name }}">Renombrar</button>
+      </fieldset>
+      {% if editing %}{{ alert("seccion-" ~ section.id ~ "-error", rejected.error) }}{% endif %}
+    </form>
+    <a href="/secciones/{{ section.id }}/eliminar">Eliminar</a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>Aún no hay secciones. Sin secciones, el catálogo muestra una sola lista.</p>
+{% endif %}
+
+<p><a href="/productos">Volver a productos</a></p>
+{% endblock %}
