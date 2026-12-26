@@ -262,7 +262,8 @@ def test_la_confirmacion_dice_cuantos_productos_quedaran_sin_seccion(
     page = _page(response)
     assert "Tortas" in page.text()
     assert expected in page.text()
-    (form,) = page.all(lambda n: n.tag == "form")
+    (main,) = page.all(lambda n: n.tag == "main")  # fuera de main está «Cerrar sesión»
+    (form,) = main.all(lambda n: n.tag == "form")
     assert form.attrs.get("action") == f"/secciones/{tortas}/eliminar"
     assert (form.attrs.get("method") or "").lower() == "post"
     assert "Eliminar sección" in form.button_names()

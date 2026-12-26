@@ -12,6 +12,22 @@
 </article>
 
 <section>
+  <h2>Sección</h2>
+  <form method="post" action="/productos/{{ product.id }}/seccion">
+    <fieldset role="group">
+      <select name="section_id" aria-label="Sección de {{ product.name }}">
+        <option value=""{% if product.section_id is none %} selected{% endif %}>Sin sección</option>
+        {% for section in sections %}
+        <option value="{{ section.id }}"{% if product.section_id == section.id %} selected{% endif %}>{{ section.name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Guardar</button>
+    </fieldset>
+  </form>
+  <p><small>Sin sección, el producto se ve en «Otros». <a href="/secciones">Administrar secciones</a></small></p>
+</section>
+
+<section>
   <h2>Variantes</h2>
   {% if variant_rows %}
   <ul>
