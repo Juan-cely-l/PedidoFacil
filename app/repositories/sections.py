@@ -73,3 +73,15 @@ def clear_section(session: Session, section_id: int, *, business_id: int) -> int
         .values(section_id=None)
     )
     return session.connection().execute(statement).rowcount
+
+
+def product_sections(session: Session, *, business_id: int) -> dict[int, int]:
+    """La sección de cada producto del negocio que tiene una: `{product_id: section_id}`."""
+    statement = select(Product.id, Product.section_id).where(
+        col(Product.business_id) == business_id, col(Product.section_id).is_not(None)
+    )
+    return {
+        product_id: section_id
+        for product_id, section_id in session.exec(statement).all()
+        if product_id is not None and section_id is not None
+    }

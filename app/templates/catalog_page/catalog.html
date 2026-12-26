@@ -1,11 +1,53 @@
 {% extends "catalog_page/layout.html" %}
+{#- Con secciones (historia 3, research R13): un <section> por grupo con su título y, con dos
+    grupos o más, la fila de saltos. La sección a la que se saltó, o la que contiene la tarjeta
+    #p-{id} a la que vuelve la redirección sin HTMX, marca su salto en guayaba (RD-3), sin JS. -#}
+{% block styles %}
+{%- if view.groups %}
+    .seccion { scroll-margin-top: 1rem; }
+    .saltos ul { flex-wrap: wrap; gap: .25rem; }
+    .saltos li { padding: 0; }
+    .saltos a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .75rem;
+                border-radius: var(--pico-border-radius); text-decoration: none; }
+    {% for group in view.groups -%}
+    main:has(#{{ group.anchor }}:target, #{{ group.anchor }} :target) a[href="#{{ group.anchor }}"]{{ "," if not loop.last }}
+    {% endfor -%}
+    { background: #c4183c; color: #fff; }
+    @media (prefers-color-scheme: dark) {
+      {% for group in view.groups -%}
+      main:has(#{{ group.anchor }}:target, #{{ group.anchor }} :target) a[href="#{{ group.anchor }}"]{{ "," if not loop.last }}
+      {% endfor -%}
+      { background: #cf2c4e; color: #fff; }
+    }
+{%- endif %}
+{% endblock %}
 {% block content %}
 <header>
   <h1>Catálogo</h1>
   <p>Toca lo que quieras pedir.</p>
 </header>
+{% if view.groups %}
+{% if view.groups|length > 1 %}
+<nav class="saltos" aria-label="Secciones del catálogo">
+  <ul>
+    {% for group in view.groups %}
+    <li><a href="#{{ group.anchor }}">{{ group.title }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
+{% endif %}
+{% for group in view.groups %}
+<section class="seccion" id="{{ group.anchor }}">
+  <h2>{{ group.title }}</h2>
+  {% for product in group.products %}
+  {% include "catalog_page/_card.html" %}
+  {% endfor %}
+</section>
+{% endfor %}
+{% else %}
 {% for product in view.products %}
 {% include "catalog_page/_card.html" %}
 {% endfor %}
+{% endif %}
 {% with oob = false %}{% include "catalog_page/_bar.html" %}{% endwith %}
 {% endblock %}

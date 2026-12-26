@@ -14,9 +14,10 @@
           integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
           crossorigin="anonymous"></script>
   <style>
-    /* RD-3: guayaba solo en lo que se toca; el resto queda con los tonos neutros de Pico.
-       Texto blanco encima: contraste 5,9 (5,1 en modo oscuro). */
     button, [role="button"], input[type="radio"] {
+      /* RD-3: guayaba solo en lo que se toca y en la sección activa; el resto queda con los
+         tonos neutros de Pico. Texto blanco encima: contraste 5,9 (5,1 en modo oscuro). El
+         comentario va dentro de la regla: las pruebas leen cada selector tal cual. */
       --pico-primary: #c4183c; --pico-primary-background: #c4183c;
       --pico-primary-border: #c4183c; --pico-primary-hover: #c4183c;
       --pico-primary-hover-background: #c4183c; --pico-primary-hover-border: #c4183c;
@@ -38,6 +39,7 @@
     .producto .opcion { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
     .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; }
     .producto button { margin: 0; }
+    {% block styles %}{% endblock %}
   </style>
 </head>
 <body>
