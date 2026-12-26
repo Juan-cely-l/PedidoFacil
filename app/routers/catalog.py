@@ -171,6 +171,12 @@ def add_variant(
     )
 
 
+@router.post("/{product_id}/seccion")
+def assign_section(product_id: int) -> Response:
+    """Pone el producto en una sección, o sin sección (FR-015, PED-118 parte B)."""
+    raise NotImplementedError
+
+
 def _get_product_or_404(session: Session, product_id: int, *, business_id: int) -> Product:
     """El producto del negocio; uno de otro negocio da 404, igual que uno inexistente (FR-013)."""
     try:
