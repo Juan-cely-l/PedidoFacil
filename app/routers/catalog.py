@@ -21,6 +21,10 @@ from app.templating import templates
 DUPLICATE_PRODUCT_MESSAGE = "Ya existe un producto activo con ese nombre"
 DUPLICATE_VARIANT_MESSAGE = "Ese producto ya tiene una variante activa con ese tipo y valor"
 PRODUCT_NOT_FOUND_MESSAGE = "El producto no existe"
+# PED-118, parte C (research R14 c): cada mensaje dice qué hacer (FR-025).
+PHOTO_INVALID_MESSAGE = "Ese archivo no es una foto JPEG, PNG o WebP. Elige otra foto."
+PHOTO_TOO_MANY_PIXELS_MESSAGE = "La foto es demasiado grande. Elige una de menor resolución."
+PHOTO_TOO_LARGE_MESSAGE = "La foto pesa más de 10 MB. Elige una más liviana."
 
 router = APIRouter(prefix="/productos", tags=["catálogo"])
 
@@ -215,6 +219,18 @@ def assign_section(
         request.app.url_path_for("product_detail", product_id=product_id),
         status_code=status.HTTP_303_SEE_OTHER,
     )
+
+
+@router.post("/{product_id}/foto")
+async def upload_photo(product_id: int) -> Response:
+    """Sube o reemplaza la foto del producto desde el detalle (FR-015, escenarios 1 a 3)."""
+    raise NotImplementedError
+
+
+@router.post("/{product_id}/foto/eliminar")
+def remove_photo(product_id: int) -> Response:
+    """Quita la foto del producto; el catálogo vuelve a la imagen genérica."""
+    raise NotImplementedError
 
 
 def _get_product_or_404(session: Session, product_id: int, *, business_id: int) -> Product:

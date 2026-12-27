@@ -448,3 +448,21 @@ def test_escenario_6_la_foto_vive_en_la_base_y_otra_sesion_la_encuentra(
 
     with Session(session.get_bind()) as fresh:
         assert get_photo(fresh, key, business_id=1).media_type == PHOTO_MEDIA_TYPE
+
+
+def test_reemplazar_actualiza_la_misma_fila(session: Session) -> None:
+    """Ajuste del autor del 2026-12-26 (research R14 c): reemplazar actualiza la fila, no borra e
+    inserta, así que nunca choca con `UNIQUE (product_id, business_id)`.
+
+    Pasa desde el verde de C3: se verifica por mutación después del verde de C4.
+    """
+    torta = _product(session)
+    _set(session, torta, _photo_file("orange"))
+    (before,) = _rows(session)
+    first_id = before.id
+
+    _set(session, torta, _photo_file("purple"))
+
+    (after,) = _rows(session)
+    assert after.id == first_id
+    assert after.updated_at is not None
