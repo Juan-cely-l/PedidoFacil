@@ -387,3 +387,19 @@ def test_subir_y_quitar_la_foto_exigen_sesion(
         assert response.status_code == 303, path
         assert response.headers["location"].startswith("/login")
     assert _rows(client) == []
+
+
+def test_un_formulario_sin_el_archivo_responde_422(client: TestClient) -> None:
+    """Regresión de C4 (la rama sin el campo `photo`): pasa desde el verde de C4; se verifica por
+    mutación después del verde de C5."""
+    torta = _product(client)
+
+    response = client.post(
+        f"/productos/{torta}/foto",
+        files={"otro": ("nada.png", _png(), "image/png")},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 422
+    assert PHOTO_INVALID_MESSAGE in _alert(response).text()
+    assert _rows(client) == []
