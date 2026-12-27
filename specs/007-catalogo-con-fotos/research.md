@@ -584,6 +584,22 @@ ADR 0008 se conserva, salvo la dirección de la foto, que cambió el autor el 20
       verse un poco menos saturada. Convertir con `ImageCms` está en Pillow, pero no hace falta
       para un catálogo (YAGNI).
   - **Animaciones**: de un PNG o un WebP animado se toma el primer cuadro.
+  - **Reemplazar** (ajuste del autor del 2026-12-26): `set_photo` reduce la foto antes de tocar la
+    base. Si el producto ya tiene foto, actualiza esa misma fila (contenido, tipo, llave nueva y
+    `updated_at`) en vez de borrar e insertar, así que reemplazar nunca choca con
+    `UNIQUE (product_id, business_id)`.
+  - **Riesgo aceptado**: dos primeras subidas simultáneas del mismo producto podrían pasar las dos
+    la búsqueda sin foto, y la segunda chocaría con esa restricción en el INSERT. No se maneja ese
+    `IntegrityError`:
+    - Solo el dueño sube fotos, desde la página del producto, de a una.
+    - El choque no deja datos a medias: la base guarda la primera, y la segunda termina en la página
+      de error de la base («No pudimos completar la operación. Inténtalo de nuevo»), como cualquier
+      falla de la base.
+    - Al reintentar, el producto ya tiene foto y se reemplaza sin choque.
+    - Manejarlo exigiría código sin una prueba que lo pidiera.
+
+    Se revisa si un negocio llega a tener varios administradores, como el límite de secciones
+    (R13).
   - **Mensajes** (FR-025, RD-4), en el detalle del producto, con `role="alert"`, ícono y texto:
     - tipo no admitido o archivo dañado: 422, «Ese archivo no es una foto JPEG, PNG o WebP. Elige
       otra foto.»;
