@@ -1,27 +1,43 @@
-"""Reducir la foto de un producto (PED-118, parte C, ciclo C2; FR-017, escenarios 3 y 5).
+"""Fotos de los productos (PED-118, parte C; FR-016, FR-017, FR-021, escenarios 2, 3, 5 y 6).
 
-Contrato en research R14 (c). Cada archivo se genera en la prueba; ninguna es una foto real. La
+Ciclo C2: reducir la foto (research R14 c). Ciclo C3: guardar, reemplazar, quitar y leer, en
+SQLite en memoria. Cada archivo se genera en la prueba; ninguna es una foto real. La
 función no recibe el nombre del archivo: el tipo lo decide el contenido.
 """
 
+import datetime
 import io
 import os
+import re
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from PIL import Image, ImageFile, JpegImagePlugin
+from sqlalchemy import event
+from sqlmodel import Session, select
 
+from app.models.catalog import ProductInput
+from app.models.photo import ProductPhoto
+from app.services import catalog
+from app.services.catalog import ProductNotFoundError
 from app.services.photos import (
     MAX_PHOTO_BYTES,
     MAX_SIDE,
     MAX_UPLOAD_BYTES,
+    PHOTO_MEDIA_TYPE,
     REDUCTION_STEPS,
     InvalidPhotoError,
+    PhotoNotFoundError,
     PhotoTooLargeError,
     PhotoTooManyPixelsError,
+    get_photo,
+    photo_keys,
     reduce_photo,
+    remove_photo,
+    set_photo,
 )
+from tests.doubles import add_business
 
 GPS_IFD = 0x8825
 ORIENTATION = 0x0112
@@ -281,3 +297,154 @@ def test_un_png_con_paleta_y_transparencia_se_guarda_en_rgba() -> None:
     assert result.mode == "RGBA"
     assert result.getpixel((10, 10))[3] == 0  # type: ignore[index]
     assert result.getpixel((80, 80))[3] == 255  # type: ignore[index]
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo C3: guardar, reemplazar, quitar y leer (escenarios 2, 3 y 6; FR-016, FR-021)
+
+NOW = datetime.datetime(2026, 12, 26, 15, 0, tzinfo=datetime.UTC)
+PHOTO_KEY = re.compile(r"[A-Za-z0-9_-]{22}")
+
+
+def _product(session: Session, name: str = "Torta", *, business_id: int = 1) -> int:
+    product = catalog.create_product(
+        session, ProductInput(name=name, price=45000), business_id=business_id
+    )
+    assert product.id is not None
+    return product.id
+
+
+def _photo_file(color: str = "orange") -> io.BytesIO:
+    return _file(_encode(Image.new("RGB", (300, 200), color), "PNG"), "foto.png")
+
+
+def _rows(session: Session) -> list[ProductPhoto]:
+    session.expire_all()
+    return list(session.exec(select(ProductPhoto)).all())
+
+
+def _set(session: Session, product_id: int, file: io.BytesIO, *, business_id: int = 1) -> str:
+    return set_photo(session, product_id, file, business_id=business_id, now=NOW)
+
+
+def test_guardar_deja_el_webp_reducido_con_una_llave_aleatoria(session: Session) -> None:
+    torta = _product(session)
+
+    key = _set(session, torta, _photo_file())
+
+    assert PHOTO_KEY.fullmatch(key)
+    (row,) = _rows(session)
+    assert (row.product_id, row.business_id, row.photo_key) == (torta, 1, key)
+    assert row.media_type == PHOTO_MEDIA_TYPE
+    assert _is_webp(row.content)
+    stored = get_photo(session, key, business_id=1)
+    assert (stored.content, stored.media_type) == (row.content, PHOTO_MEDIA_TYPE)
+
+
+def test_escenario_2_reemplazar_cambia_la_llave_y_la_anterior_ya_no_existe(
+    session: Session,
+) -> None:
+    torta = _product(session)
+    old = _set(session, torta, _photo_file("orange"))
+
+    new = _set(session, torta, _photo_file("purple"))
+
+    assert new != old
+    assert [row.photo_key for row in _rows(session)] == [new]  # una sola foto (FR-016)
+    with pytest.raises(PhotoNotFoundError):
+        get_photo(session, old, business_id=1)
+    assert get_photo(session, new, business_id=1).content == _rows(session)[0].content
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        pytest.param(b"no es una foto", InvalidPhotoError, id="invalido"),
+        pytest.param(b"\0" * (MAX_UPLOAD_BYTES + 1), PhotoTooLargeError, id="demasiado_pesado"),
+    ],
+)
+def test_escenario_3_un_archivo_rechazado_conserva_la_foto_anterior(
+    session: Session, data: bytes, error: type[Exception]
+) -> None:
+    torta = _product(session)
+    key = _set(session, torta, _photo_file())
+    (before,) = _rows(session)
+    content = before.content
+
+    with pytest.raises(error):
+        _set(session, torta, _file(data, "otra.jpg"))
+
+    (after,) = _rows(session)
+    assert (after.photo_key, after.content) == (key, content)
+
+
+def test_quitar_la_foto_la_borra_y_quitarla_otra_vez_no_falla(session: Session) -> None:
+    torta = _product(session)
+    key = _set(session, torta, _photo_file())
+
+    remove_photo(session, torta, business_id=1)
+    remove_photo(session, torta, business_id=1)  # ya sin foto: no falla
+
+    assert _rows(session) == []
+    with pytest.raises(PhotoNotFoundError):
+        get_photo(session, key, business_id=1)
+
+
+def test_fr021_no_se_sube_ni_se_quita_la_foto_de_un_producto_ajeno(session: Session) -> None:
+    other = add_business(session, "Panadería del barrio")
+    pandebono = _product(session, "Pandebono", business_id=other)
+    key = _set(session, pandebono, _photo_file(), business_id=other)
+
+    with pytest.raises(ProductNotFoundError):
+        _set(session, pandebono, _photo_file("purple"), business_id=1)
+    with pytest.raises(ProductNotFoundError):
+        remove_photo(session, pandebono, business_id=1)
+
+    assert [(row.photo_key, row.business_id) for row in _rows(session)] == [(key, other)]
+
+
+def test_fr021_la_llave_de_otro_negocio_responde_como_inexistente(session: Session) -> None:
+    other = add_business(session, "Panadería del barrio")
+    key = _set(session, _product(session, business_id=other), _photo_file(), business_id=other)
+
+    with pytest.raises(PhotoNotFoundError):
+        get_photo(session, key, business_id=1)
+    with pytest.raises(PhotoNotFoundError):
+        get_photo(session, "x" * 22, business_id=1)  # inexistente: lo mismo
+    assert get_photo(session, key, business_id=other).media_type == PHOTO_MEDIA_TYPE
+
+
+def test_las_llaves_del_catalogo_se_leen_sin_el_contenido(session: Session) -> None:
+    """ADR 0008: listar el catálogo nunca carga el contenido de las fotos."""
+    other = add_business(session, "Panadería del barrio")
+    torta, cafe = _product(session, "Torta"), _product(session, "Café")
+    torta_key = _set(session, torta, _photo_file())
+    _set(
+        session, _product(session, "Pandebono", business_id=other), _photo_file(), business_id=other
+    )
+    statements: list[str] = []
+
+    def _record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        keys = photo_keys(session, business_id=1)
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert keys == {torta: torta_key}
+    assert cafe not in keys  # sin foto: la imagen genérica
+    (statement,) = statements  # una sola consulta
+    assert "product_photo" in statement
+    assert "content" not in statement
+
+
+def test_escenario_6_la_foto_vive_en_la_base_y_otra_sesion_la_encuentra(
+    session: Session,
+) -> None:
+    key = _set(session, _product(session), _photo_file())
+
+    with Session(session.get_bind()) as fresh:
+        assert get_photo(fresh, key, business_id=1).media_type == PHOTO_MEDIA_TYPE

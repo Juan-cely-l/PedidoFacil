@@ -7,12 +7,15 @@ un WebP de 150 KB como máximo, derecho y sin metadatos (FR-017, escenario 5).
 No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db`.
 """
 
+import datetime
 import io
 import os
 import warnings
+from dataclasses import dataclass
 from typing import BinaryIO
 
 from PIL import Image, ImageOps
+from sqlmodel import Session
 
 MAX_UPLOAD_BYTES = 10_000_000  # FR-017: 10 MB
 MAX_PHOTO_BYTES = 150_000  # FR-017: 150 KB
@@ -42,6 +45,48 @@ class PhotoTooLargeError(Exception):
 
 class PhotoTooManyPixelsError(Exception):
     """La foto tiene más de 40 megapíxeles."""
+
+
+class PhotoNotFoundError(Exception):
+    """No hay foto con esa llave en el negocio."""
+
+
+@dataclass(frozen=True)
+class StoredPhoto:
+    """Lo que se sirve en `/fotos/{negocio}/{llave}`."""
+
+    content: bytes
+    media_type: str
+
+
+def set_photo(
+    session: Session,
+    product_id: int,
+    file: BinaryIO,
+    *,
+    business_id: int,
+    now: datetime.datetime,
+) -> str:
+    """Guarda o reemplaza la foto del producto y devuelve su llave nueva (escenarios 1 y 2).
+
+    Un archivo inválido no cambia nada: la foto anterior se conserva (escenario 3).
+    """
+    raise NotImplementedError
+
+
+def remove_photo(session: Session, product_id: int, *, business_id: int) -> None:
+    """Quita la foto del producto, si tiene; el catálogo vuelve a la imagen genérica."""
+    raise NotImplementedError
+
+
+def get_photo(session: Session, photo_key: str, *, business_id: int) -> StoredPhoto:
+    """La foto del negocio con esa llave; la de otro negocio responde como inexistente."""
+    raise NotImplementedError
+
+
+def photo_keys(session: Session, *, business_id: int) -> dict[int, str]:
+    """`{product_id: photo_key}` del negocio, sin cargar el contenido (ADR 0008)."""
+    raise NotImplementedError
 
 
 def reduce_photo(file: BinaryIO, *, max_bytes: int = MAX_PHOTO_BYTES) -> bytes:
