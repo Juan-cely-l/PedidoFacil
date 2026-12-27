@@ -454,15 +454,17 @@ def test_reemplazar_actualiza_la_misma_fila(session: Session) -> None:
     """Ajuste del autor del 2026-12-26 (research R14 c): reemplazar actualiza la fila, no borra e
     inserta, así que nunca choca con `UNIQUE (product_id, business_id)`.
 
-    Pasa desde el verde de C3: se verifica por mutación después del verde de C4.
+    Pasaba desde el verde de C3. La foto del café tiene un id mayor: si reemplazar borrara e
+    insertara, la torta recibiría un id nuevo, porque SQLite solo reutiliza el id de la última fila
+    (con una sola foto, la mutación pasaba). Sensibilidad verificada por mutación el 2026-12-26:
+    con `set_photo` borrando la foto anterior e insertando otra, falla con
+    `assert {2: 2, 1: 3} == {1: 1, 2: 2}`.
     """
-    torta = _product(session)
+    torta, cafe = _product(session, "Torta"), _product(session, "Café")
     _set(session, torta, _photo_file("orange"))
-    (before,) = _rows(session)
-    first_id = before.id
+    _set(session, cafe, _photo_file("brown"))
+    ids = {row.product_id: row.id for row in _rows(session)}
 
     _set(session, torta, _photo_file("purple"))
 
-    (after,) = _rows(session)
-    assert after.id == first_id
-    assert after.updated_at is not None
+    assert {row.product_id: row.id for row in _rows(session)} == ids

@@ -376,7 +376,10 @@ def test_fr021_no_se_sube_ni_se_quita_la_foto_de_un_producto_ajeno(client: TestC
 def test_subir_y_quitar_la_foto_exigen_sesion(
     client: TestClient, anonymous_client: TestClient
 ) -> None:
-    """Regresión: pasa desde el esqueleto; se verifica por mutación después del verde."""
+    """Regresión: pasaba desde el esqueleto. Sensibilidad verificada por mutación el 2026-12-26:
+    con `"/productos/"` en `PUBLIC_PREFIXES` (`app/security.py`), falla con
+    «/productos/1/foto, assert 422 == 303».
+    """
     torta = _product(client)
 
     for path in (f"/productos/{torta}/foto", f"/productos/{torta}/foto/eliminar"):
