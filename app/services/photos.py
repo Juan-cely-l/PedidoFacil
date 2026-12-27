@@ -10,6 +10,7 @@ No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db`.
 import datetime
 import io
 import os
+import re
 import secrets
 import warnings
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ MAX_PHOTO_BYTES = 150_000  # FR-017: 150 KB
 MAX_PIXELS = 40_000_000  # research R14: 40 megapíxeles, por los 512 MB de Render gratuito
 PHOTO_MEDIA_TYPE = "image/webp"
 PHOTO_KEY_BYTES = 16  # secrets.token_urlsafe(16): 22 caracteres (research R14 e)
+PHOTO_KEY_FORMAT = re.compile(r"[A-Za-z0-9_-]{22}")
 # Lado mayor y calidad de cada paso; se guarda el primero que cabe en MAX_PHOTO_BYTES.
 REDUCTION_STEPS: tuple[tuple[int, int], ...] = (
     (800, 80),
@@ -109,7 +111,13 @@ def remove_photo(session: Session, product_id: int, *, business_id: int) -> None
 
 
 def get_photo(session: Session, photo_key: str, *, business_id: int) -> StoredPhoto:
-    """La foto del negocio con esa llave; la de otro negocio responde como inexistente."""
+    """La foto del negocio con esa llave; la de otro negocio responde como inexistente.
+
+    Una llave que no tiene el formato exacto responde igual, sin consultar la base, como el
+    token del catálogo (research R14 e).
+    """
+    if not PHOTO_KEY_FORMAT.fullmatch(photo_key):
+        raise PhotoNotFoundError(photo_key)
     photo = repository.get_photo_by_key(session, photo_key, business_id=business_id)
     if photo is None:
         raise PhotoNotFoundError(photo_key)

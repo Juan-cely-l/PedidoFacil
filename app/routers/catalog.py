@@ -4,18 +4,21 @@ Formularios HTML clásicos con Post/Redirect/Get: si todo sale bien, 303 hacia e
 hay errores, se vuelve a mostrar el formulario con lo escrito (422 validación, 409 duplicado).
 """
 
-from typing import Annotated, Any
+import datetime
+from typing import Annotated, Any, BinaryIO
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlmodel import Session
+from starlette.datastructures import UploadFile
 
 from app.db import get_session
 from app.dependencies import BusinessIdDep
 from app.models.catalog import Product, ProductInput, VariantInput, VariantKind
 from app.routers.sections import SECTION_NOT_FOUND_MESSAGE
-from app.services import catalog, sections
+from app.services import catalog, photos, sections
 from app.templating import templates
 
 DUPLICATE_PRODUCT_MESSAGE = "Ya existe un producto activo con ese nombre"
@@ -25,6 +28,8 @@ PRODUCT_NOT_FOUND_MESSAGE = "El producto no existe"
 PHOTO_INVALID_MESSAGE = "Ese archivo no es una foto JPEG, PNG o WebP. Elige otra foto."
 PHOTO_TOO_MANY_PIXELS_MESSAGE = "La foto es demasiado grande. Elige una de menor resolución."
 PHOTO_TOO_LARGE_MESSAGE = "La foto pesa más de 10 MB. Elige una más liviana."
+# 10 MB más el margen de los límites y las cabeceras del multipart (research R14 c).
+MAX_PHOTO_REQUEST_BYTES = photos.MAX_UPLOAD_BYTES + 16_384
 
 router = APIRouter(prefix="/productos", tags=["catálogo"])
 
@@ -221,16 +226,117 @@ def assign_section(
     )
 
 
-@router.post("/{product_id}/foto")
-async def upload_photo(product_id: int) -> Response:
-    """Sube o reemplaza la foto del producto desde el detalle (FR-015, escenarios 1 a 3)."""
-    raise NotImplementedError
+@router.post(
+    "/{product_id}/foto",
+    status_code=status.HTTP_303_SEE_OTHER,
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": PRODUCT_NOT_FOUND_MESSAGE},
+        status.HTTP_413_CONTENT_TOO_LARGE: {"description": PHOTO_TOO_LARGE_MESSAGE},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": PHOTO_INVALID_MESSAGE},
+    },
+)
+async def upload_photo(
+    request: Request, session: SessionDep, business_id: BusinessIdDep, product_id: int
+) -> Response:
+    """Sube o reemplaza la foto del producto desde el detalle (FR-015, escenarios 1 a 3).
+
+    El archivo no es un parámetro: así FastAPI no procesa el formulario antes de revisar
+    `Content-Length`. Sin esa cabecera (una subida por partes) o si pasa de 10 MB más el margen,
+    413 sin leer el cuerpo. Pillow y la base corren en el threadpool, para no bloquear al servidor.
+    """
+    declared = request.headers.get("content-length", "")
+    if not declared.isdigit() or int(declared) > MAX_PHOTO_REQUEST_BYTES:
+        return await run_in_threadpool(
+            _photo_rejected, request, session, product_id, business_id, PHOTO_TOO_LARGE_MESSAGE
+        )
+    form = await request.form(max_files=1, max_fields=1)
+    try:
+        upload = form.get("photo")
+        if not isinstance(upload, UploadFile):
+            return await run_in_threadpool(
+                _photo_rejected, request, session, product_id, business_id, PHOTO_INVALID_MESSAGE
+            )
+        if upload.size is None or upload.size > photos.MAX_UPLOAD_BYTES:
+            return await run_in_threadpool(
+                _photo_rejected, request, session, product_id, business_id, PHOTO_TOO_LARGE_MESSAGE
+            )
+        return await run_in_threadpool(
+            _store_photo, request, session, product_id, upload.file, business_id
+        )
+    finally:
+        await form.close()  # cierra el archivo, también si algo falló
 
 
-@router.post("/{product_id}/foto/eliminar")
-def remove_photo(product_id: int) -> Response:
+_PHOTO_ERRORS: dict[type[Exception], str] = {
+    photos.InvalidPhotoError: PHOTO_INVALID_MESSAGE,
+    photos.PhotoTooManyPixelsError: PHOTO_TOO_MANY_PIXELS_MESSAGE,
+    photos.PhotoTooLargeError: PHOTO_TOO_LARGE_MESSAGE,
+}
+
+
+def _store_photo(
+    request: Request, session: Session, product_id: int, file: BinaryIO, business_id: int
+) -> Response:
+    """Guarda la foto; si el archivo se rechaza, el detalle con su mensaje y la foto anterior."""
+    try:
+        photos.set_photo(
+            session,
+            product_id,
+            file,
+            business_id=business_id,
+            now=datetime.datetime.now(datetime.UTC),
+        )
+    except catalog.ProductNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
+    except tuple(_PHOTO_ERRORS) as error:
+        return _photo_rejected(
+            request, session, product_id, business_id, _PHOTO_ERRORS[type(error)]
+        )
+    return RedirectResponse(
+        request.app.url_path_for("product_detail", product_id=product_id),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+def _photo_rejected(
+    request: Request, session: Session, product_id: int, business_id: int, message: str
+) -> HTMLResponse:
+    """El detalle con el mensaje junto al campo: 413 si pesa demasiado, 422 en otro caso."""
+    product = _get_product_or_404(session, product_id, business_id=business_id)
+    too_large = message == PHOTO_TOO_LARGE_MESSAGE
+    return _detail(
+        request,
+        session,
+        product,
+        VariantForm().model_dump(),
+        {},
+        business_id=business_id,
+        photo_error=message,
+        status_code=(
+            status.HTTP_413_CONTENT_TOO_LARGE
+            if too_large
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        ),
+    )
+
+
+@router.post(
+    "/{product_id}/foto/eliminar",
+    status_code=status.HTTP_303_SEE_OTHER,
+    responses={status.HTTP_404_NOT_FOUND: {"description": PRODUCT_NOT_FOUND_MESSAGE}},
+)
+def remove_photo(
+    request: Request, session: SessionDep, business_id: BusinessIdDep, product_id: int
+) -> Response:
     """Quita la foto del producto; el catálogo vuelve a la imagen genérica."""
-    raise NotImplementedError
+    try:
+        photos.remove_photo(session, product_id, business_id=business_id)
+    except catalog.ProductNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PRODUCT_NOT_FOUND_MESSAGE) from error
+    return RedirectResponse(
+        request.app.url_path_for("product_detail", product_id=product_id),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
 
 
 def _get_product_or_404(session: Session, product_id: int, *, business_id: int) -> Product:
@@ -249,11 +355,18 @@ def _detail(  # noqa: PLR0913  (el detalle reúne el producto, sus variantes y l
     variant_errors: dict[str, str],
     *,
     business_id: int,
+    photo_error: str = "",
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     """Detalle del producto; el precio efectivo de cada variante lo calcula el servicio."""
     variants = sorted(product.variants, key=lambda variant: (variant.kind, variant.value_key))
     rows = [(variant, catalog.effective_price(product, variant)) for variant in variants]
+    photo_key = photos.photo_keys(session, business_id=business_id).get(product.id or 0)
+    photo_url = (
+        request.app.url_path_for("show_photo", business_id=business_id, photo_key=photo_key)
+        if photo_key
+        else None
+    )
     return templates.TemplateResponse(
         request,
         "catalog/detail.html",
@@ -264,6 +377,8 @@ def _detail(  # noqa: PLR0913  (el detalle reúne el producto, sus variantes y l
             "variant_kinds": list(VariantKind),
             "form": variant_form,
             "errors": variant_errors,
+            "photo_url": photo_url,
+            "photo_error": photo_error,
         },
         status_code=status_code,
     )
