@@ -390,8 +390,10 @@ def test_subir_y_quitar_la_foto_exigen_sesion(
 
 
 def test_un_formulario_sin_el_archivo_responde_422(client: TestClient) -> None:
-    """Regresión de C4 (la rama sin el campo `photo`): pasa desde el verde de C4; se verifica por
-    mutación después del verde de C5."""
+    """Regresión de C4 (la rama sin el campo `photo`): pasaba desde el verde de C4. Sensibilidad
+    verificada por mutación el 2026-12-26: respondiendo con el mensaje de «demasiado pesado» en esa
+    rama, falla con `assert 413 == 422`.
+    """
     torta = _product(client)
 
     response = client.post(
