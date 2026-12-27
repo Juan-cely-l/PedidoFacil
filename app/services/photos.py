@@ -10,6 +10,7 @@ No importa FastAPI, Starlette, Jinja2, `app.config` ni `app.db`.
 import datetime
 import io
 import os
+import secrets
 import warnings
 from dataclasses import dataclass
 from typing import BinaryIO
@@ -17,10 +18,15 @@ from typing import BinaryIO
 from PIL import Image, ImageOps
 from sqlmodel import Session
 
+from app.models.photo import ProductPhoto
+from app.repositories import photos as repository
+from app.services import catalog
+
 MAX_UPLOAD_BYTES = 10_000_000  # FR-017: 10 MB
 MAX_PHOTO_BYTES = 150_000  # FR-017: 150 KB
 MAX_PIXELS = 40_000_000  # research R14: 40 megapíxeles, por los 512 MB de Render gratuito
 PHOTO_MEDIA_TYPE = "image/webp"
+PHOTO_KEY_BYTES = 16  # secrets.token_urlsafe(16): 22 caracteres (research R14 e)
 # Lado mayor y calidad de cada paso; se guarda el primero que cabe en MAX_PHOTO_BYTES.
 REDUCTION_STEPS: tuple[tuple[int, int], ...] = (
     (800, 80),
@@ -69,24 +75,50 @@ def set_photo(
 ) -> str:
     """Guarda o reemplaza la foto del producto y devuelve su llave nueva (escenarios 1 y 2).
 
-    Un archivo inválido no cambia nada: la foto anterior se conserva (escenario 3).
+    La foto se reduce antes de tocar la base, así que un archivo rechazado no cambia nada: la
+    foto anterior se conserva (escenario 3). Reemplazar actualiza la misma fila, con una llave
+    nueva, y nunca choca con `UNIQUE (product_id, business_id)`. Dos primeras subidas simultáneas
+    del mismo producto sí chocarían en el INSERT: riesgo aceptado en research R14 (c).
     """
-    raise NotImplementedError
+    content = reduce_photo(file)
+    catalog.get_product(session, product_id, business_id=business_id)
+    photo_key = secrets.token_urlsafe(PHOTO_KEY_BYTES)
+    photo = repository.find_photo(session, product_id, business_id=business_id)
+    if photo is None:
+        photo = ProductPhoto(
+            business_id=business_id,
+            product_id=product_id,
+            photo_key=photo_key,
+            media_type=PHOTO_MEDIA_TYPE,
+            content=content,
+            updated_at=now,
+        )
+    else:
+        photo.photo_key, photo.media_type = photo_key, PHOTO_MEDIA_TYPE
+        photo.content, photo.updated_at = content, now
+    repository.save_photo(session, photo)
+    return photo_key
 
 
 def remove_photo(session: Session, product_id: int, *, business_id: int) -> None:
     """Quita la foto del producto, si tiene; el catálogo vuelve a la imagen genérica."""
-    raise NotImplementedError
+    catalog.get_product(session, product_id, business_id=business_id)
+    photo = repository.find_photo(session, product_id, business_id=business_id)
+    if photo is not None:
+        repository.delete_photo(session, photo)
 
 
 def get_photo(session: Session, photo_key: str, *, business_id: int) -> StoredPhoto:
     """La foto del negocio con esa llave; la de otro negocio responde como inexistente."""
-    raise NotImplementedError
+    photo = repository.get_photo_by_key(session, photo_key, business_id=business_id)
+    if photo is None:
+        raise PhotoNotFoundError(photo_key)
+    return StoredPhoto(content=photo.content, media_type=photo.media_type)
 
 
 def photo_keys(session: Session, *, business_id: int) -> dict[int, str]:
     """`{product_id: photo_key}` del negocio, sin cargar el contenido (ADR 0008)."""
-    raise NotImplementedError
+    return repository.list_photo_keys(session, business_id=business_id)
 
 
 def reduce_photo(file: BinaryIO, *, max_bytes: int = MAX_PHOTO_BYTES) -> bytes:
