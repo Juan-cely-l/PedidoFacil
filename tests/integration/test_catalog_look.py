@@ -416,8 +416,10 @@ def test_v4_el_resumen_tiene_el_total_grande_y_la_entrega_en_dos_botones(
 def test_v4_la_confirmacion_tiene_el_mismo_acabado(
     client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
 ) -> None:
-    """Pasa desde el esqueleto: la confirmación ya usa la barra y la tipografía. Se verifica por
-    mutación después del verde."""
+    """Pasaba desde el rojo: la confirmación ya usaba la barra y la tipografía. Sensibilidad
+    verificada por mutación el 2026-12-28: sin la clase `resumen` en `done.html`, falla con
+    `AssertionError: assert []`.
+    """
     done = _pages(client, page_app, ref)[2]
     page = _dom(done.text)
 
@@ -430,7 +432,9 @@ def test_v4_la_confirmacion_tiene_el_mismo_acabado(
 def test_v4_ninguna_pantalla_tiene_javascript_propio_ni_atributos_on(
     client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
 ) -> None:
-    """Pasa desde el esqueleto (RD-1): se verifica por mutación después del verde."""
+    """Pasaba desde el rojo (RD-1). Sensibilidad verificada por mutación el 2026-12-28: con un
+    `<script>` en línea en `layout.html`, falla con `assert [Node(tag='script', …)] == []`.
+    """
     for response in _pages(client, page_app, ref)[:3]:
         page = _dom(response.text)
         assert page.all(lambda n: n.tag == "script" and not n.attrs.get("src")) == []
