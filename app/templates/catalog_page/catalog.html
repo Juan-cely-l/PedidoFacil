@@ -4,11 +4,31 @@
     #p-{id} a la que vuelve la redirección sin HTMX, marca su salto en guayaba (RD-3), sin JS. -#}
 {% block styles %}
 {%- if view.groups %}
-    .seccion { scroll-margin-top: 1rem; }
-    .saltos ul { flex-wrap: wrap; gap: .25rem; }
-    .saltos li { padding: 0; }
-    .saltos a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .75rem;
-                border-radius: var(--pico-border-radius); text-decoration: none; }
+    .saltos {
+      /* Fija arriba (research R15 h y k); con fondo, para que las tarjetas no se vean debajo. */
+      position: sticky; top: 0; z-index: 1; background: var(--pf-superficie);
+      border-bottom: 1px solid var(--pf-linea);
+    }
+    .saltos ul {
+      /* Una sola línea que se desplaza de lado; la barra fina queda a la vista, para que se
+         note que hay más secciones a la derecha. */
+      display: flex; flex-wrap: nowrap; overflow-x: auto; gap: .5rem; margin: 0;
+      padding: .5rem 0; scrollbar-width: thin;
+    }
+    .saltos li { flex: none; padding: 0; }
+    .saltos a {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 1rem;
+      border-radius: 22px; background: var(--pf-suave); color: var(--pf-texto);
+      font-weight: 600; text-decoration: none; white-space: nowrap;
+    }
+    .seccion {
+      /* Más que la fila fija (una píldora de 44 px y su relleno): el título no queda tapado. */
+      scroll-margin-top: 5rem;
+    }
+    .producto {
+      /* La redirección sin HTMX salta al ancla de la tarjeta: tampoco queda debajo de la fila. */
+      scroll-margin-top: 5rem;
+    }
     {% for group in view.groups -%}
     main:has(#{{ group.anchor }}:target, #{{ group.anchor }} :target) a[href="#{{ group.anchor }}"]{{ "," if not loop.last }}
     {% endfor -%}
