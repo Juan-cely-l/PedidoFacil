@@ -17,8 +17,8 @@
     <div>{{ line.subtotal|cop }}</div>
   </div>
   {% endfor %}
-  <p class="resumen-linea"><strong>Total</strong><strong>{{ priced.total|cop }}</strong></p>
-  <fieldset>
+  <p class="resumen-linea total"><span>Total</span><span>{{ priced.total|cop }}</span></p>
+  <fieldset class="entrega">
     <legend>¿Cómo lo recibes?</legend>
     <small>Si no sabes todavía, déjalo así y lo cuadras con el negocio.</small>
     <label><input type="radio" name="delivery_mode" value="domicilio"
