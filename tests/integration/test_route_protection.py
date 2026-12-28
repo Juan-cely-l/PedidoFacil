@@ -34,6 +34,8 @@ EXPECTED_PUBLIC = {
     "/auth/google/callback",
     # PED-93: Telegram no tiene sesión; lo protege su token secreto (constitución, principio VI).
     "/telegram/webhook",
+    # PED-118, parte C (research R15 i): la fuente de la página del cliente, una ruta exacta.
+    "/fuentes/figtree-latin-wght-normal.woff2",
 }
 # PED-118 (research R8): las páginas del catálogo las protege el token del enlace, no la sesión.
 # Parte C (research R14 e, RD-2): ver una foto es público; subirla y quitarla, no.

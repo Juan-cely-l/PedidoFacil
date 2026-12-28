@@ -16,7 +16,17 @@ from app.config import Settings, get_settings
 from app.db import build_engine
 from app.errors import handle_database_error
 from app.log_redaction import CatalogPathFilter
-from app.routers import auth, catalog, catalog_page, health, photos, quotes, sections, telegram
+from app.routers import (
+    auth,
+    catalog,
+    catalog_page,
+    fonts,
+    health,
+    photos,
+    quotes,
+    sections,
+    telegram,
+)
 from app.security import (
     SESSION_COOKIE,
     SESSION_MAX_AGE_SECONDS,
@@ -145,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(catalog_page.router)
     application.include_router(sections.router)
     application.include_router(photos.router)
+    application.include_router(fonts.router)
 
     if settings.environment == "production" and settings.ai_provider == "fake":
         logger.warning(
