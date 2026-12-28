@@ -5,6 +5,7 @@ leen el HTML y el CSS como en `test_catalog_taps.py`: 360 px, el modo oscuro y l
 el prototipo se verifican a mano (quickstart).
 """
 
+import hashlib
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,6 +24,8 @@ from tests.integration.test_catalog_taps import _css, _pages, _rules
 
 FONT_PATH = "/fuentes/figtree-latin-wght-normal.woff2"
 FONT_DIR = Path(__file__).resolve().parents[2] / "app" / "static" / "fuentes"
+# El de @fontsource-variable/figtree 6.0.0, del registro de npm (app/static/fuentes/ORIGEN.md).
+FONT_SHA256 = "85d7f36bea5381fb9d47b8bf214dcac04a358c7f8676cb186cf0ecbc4ca3968f"
 IMMUTABLE = "public, max-age=31536000, immutable"
 PF_VARIABLES = ("--pf-superficie", "--pf-texto", "--pf-gris", "--pf-linea", "--pf-suave")
 DARK = "prefers-color-scheme: dark"
@@ -73,11 +76,12 @@ def test_v1_junto_a_la_fuente_van_su_licencia_y_su_origen() -> None:
     assert "The Figtree Project Authors" in license_text
     assert "@fontsource-variable/figtree" in origin
     assert "6.0.0" in origin
-    assert (
-        "https://cdn.jsdelivr.net/npm/@fontsource-variable/figtree@6.0.0/files/"
-        "figtree-latin-wght-normal.woff2"
-    ) in origin
+    assert "https://registry.npmjs.org/@fontsource-variable/figtree/-/figtree-6.0.0.tgz" in origin
+    assert "dist.integrity" in origin
     assert re.search(r"consultado el \d{4}-\d{2}-\d{2}", origin)
+    font = (FONT_DIR / "figtree-latin-wght-normal.woff2").read_bytes()
+    assert hashlib.sha256(font).hexdigest() == FONT_SHA256
+    assert FONT_SHA256 in origin
 
 
 def test_v1_cada_pagina_del_cliente_declara_figtree_con_respaldo(

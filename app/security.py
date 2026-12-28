@@ -36,6 +36,8 @@ PUBLIC_PATHS = frozenset(
         "/auth/google/callback",
         # Telegram no tiene sesión: el webhook lo protege su token secreto (principio VI).
         "/telegram/webhook",
+        # PED-118, parte C (research R15 i): la fuente de la página del cliente, una ruta exacta.
+        "/fuentes/figtree-latin-wght-normal.woff2",
     }
 )
 

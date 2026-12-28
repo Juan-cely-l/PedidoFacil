@@ -1,12 +1,6 @@
 {% extends "catalog_page/layout.html" %}
 {% block title %}Tu pedido{% endblock %}
 {% block content %}
-<style>
-  /* FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JavaScript. */
-  #entrega-datos { display: none; }
-  #pedido:has(input[name="delivery_mode"]:checked) #entrega-datos { display: block; }
-  .resumen-linea { display: flex; justify-content: space-between; gap: .5rem; }
-</style>
 <header>
   <h1>Revisa tu pedido</h1>
 </header>

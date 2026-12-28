@@ -14,6 +14,27 @@
           integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
           crossorigin="anonymous"></script>
   <style>
+    @font-face {
+      /* Figtree variable, servida por la propia aplicación (research R15 i). */
+      font-family: Figtree;
+      src: url("/fuentes/figtree-latin-wght-normal.woff2") format("woff2");
+      font-weight: 300 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      /* El acabado de la página del cliente (research R15 j y l), encima de Pico. */
+      --pf-superficie: #ffffff; --pf-texto: #241a17; --pf-gris: #6b5b56;
+      --pf-linea: #eadfdb; --pf-suave: #fdeaee;
+      --pico-font-family: Figtree, system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --pf-superficie: #13171f; --pf-texto: #ffffff; --pf-gris: #bfaea8;
+        --pf-linea: #3b302c; --pf-suave: #3d1a22;
+      }
+    }
+    body { font-family: Figtree, system-ui, sans-serif; }
     button, [role="button"], input[type="radio"] {
       /* RD-3: guayaba solo en lo que se toca y en la sección activa; el resto queda con los
          tonos neutros de Pico. Texto blanco encima: contraste 5,9 (5,1 en modo oscuro). El
@@ -39,6 +60,12 @@
     .producto .opcion { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
     .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; }
     .producto button { margin: 0; }
+    /* El resumen. FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JS. */
+    #entrega-datos { display: none; }
+    #pedido:has(input[name="delivery_mode"]:checked) #entrega-datos { display: block; }
+    .resumen-linea { display: flex; justify-content: space-between; gap: .5rem; }
+    /* La confirmación: el mismo texto que llegó al chat (SC-004). */
+    .resumen { white-space: pre-line; }
     {% block styles %}{% endblock %}
   </style>
 </head>
