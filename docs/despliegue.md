@@ -371,6 +371,43 @@ asignarlas otra vez. Como en las anteriores, el `downgrade` se ejecuta con el c�
 parte B y **antes** del rollback de Render. Si hay que recuperar las secciones, el camino es la
 rama de respaldo.
 
+## Despliegue de PED-118, parte C (fotos y acabado visual)
+
+La parte C trae la migración `b7c41e9d2a50`, que es aditiva: solo crea la tabla `product_photo`,
+con su llave compuesta al producto, una foto por producto y `photo_key` única. Ninguna tabla
+existente cambia. Corre sola con `alembic upgrade head`, como las anteriores.
+
+También trae una dependencia nueva, Pillow, que el build instala con `uv sync` desde `uv.lock`. Y
+trae la fuente Figtree, servida por la propia aplicación (`app/static/fuentes/`).
+
+Antes de integrar:
+
+1. **Crear una rama de respaldo de producción en Neon**, a partir de la rama de producción y con
+   la fecha en el nombre, como en las partes A y B.
+2. **Desplegar sin tráfico**, por la misma razón: mientras arranca la versión nueva, la anterior
+   sigue atendiendo. La versión anterior no conoce `product_photo` y no la toca.
+
+Después de desplegar, en el editor SQL de Neon sobre la rama de producción:
+
+```sql
+SELECT version_num FROM alembic_version;  -- b7c41e9d2a50
+SELECT count(*) FROM product_photo;       -- 0: todavía nadie subió una foto
+```
+
+Y en la app:
+
+- `/health` con el commit esperado.
+- Un enlace del catálogo con las tarjetas en el acabado nuevo y la imagen genérica en cada
+  producto.
+- Subir una foto a un producto: el detalle y el catálogo la muestran.
+- **El registro de Render** (Logs) vuelve a mostrar las líneas de acceso completas, como
+  `"GET /pedir/*** HTTP/1.1" 200 OK`, sin «Logging error» ni el token (ciclo F1).
+
+**Revertir la migración** (`alembic downgrade 6961773b42b3`) funciona con cualquier cantidad de
+negocios y conserva los productos, pero **pierde todas las fotos**: borra la tabla `product_photo`.
+Como en las anteriores, el `downgrade` se ejecuta con el código de la parte C y **antes** del
+rollback de Render. Si hay que recuperar las fotos, el camino es la rama de respaldo.
+
 ## Recuperación (rollback)
 
 | Situación | Acción | Efecto |
