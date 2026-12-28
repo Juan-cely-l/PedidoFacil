@@ -357,3 +357,96 @@ def test_v3_secciones_y_tarjetas_no_quedan_debajo_de_la_fila(
         ]
         assert margins, f"falta scroll-margin-top en {selector}"
         assert max(margins) > STICKY_ROW_MIN_PX, selector
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo V4: la barra, el resumen y la confirmación (R15 h; FR-022, FR-023, FR-024)
+
+BIG_BUTTON_MIN_PX = 52  # el botón grande del prototipo
+
+
+def _min_height(bodies: list[str]) -> int:
+    heights = [int(h) for body in bodies for h in re.findall(r"min-height:\s*(\d+)px", body)]
+    assert heights, "falta min-height"
+    return max(heights)
+
+
+def test_v4_el_boton_principal_es_grande_y_dice_cuantos_lleva_y_el_total(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    page, css = _catalog(client, page_app, f"{ref.cafe_id}x2")
+
+    main = page.by_id("barra").all(lambda n: "data-principal" in n.attrs)
+    assert len(main) == 1  # FR-023: un solo botón principal
+    assert re.fullmatch(r"Ver pedido \(2\) \$ 7\.000", main[0].text())
+    big = _bodies(css, ".barra [data-principal]")
+    assert _min_height(big) >= BIG_BUTTON_MIN_PX
+    assert re.search(r"font-weight:\s*800", " ".join(big))
+
+
+def test_v4_el_resumen_tiene_el_total_grande_y_la_entrega_en_dos_botones(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    summary = _pages(client, page_app, ref)[1]
+    page, css = _dom(summary.text), _css(summary.text)
+
+    totals = page.all(lambda n: "total" in (n.attrs.get("class") or "").split())
+    assert len(totals) == 1, "el resumen no marca su total"
+    (total,) = totals
+    assert total.text() == "Total $ 3.500"
+    total_rule = " ".join(_bodies(css, ".total"))
+    assert re.search(r"font-size:\s*1\.5rem", total_rule)
+    assert re.search(r"font-weight:\s*800", total_rule)
+    choices = page.all(lambda n: "entrega" in (n.attrs.get("class") or "").split())
+    assert len(choices) == 1, "el resumen no marca la entrega"
+    (choice,) = choices
+    labels = choice.all(lambda n: n.tag == "label")
+    assert [label.text() for label in labels] == ["Domicilio", "Lo recojo"]
+    for label in labels:  # siguen siendo los radios de hoy (FR-024)
+        (radio,) = label.all(lambda n: n.tag == "input")
+        assert (radio.attrs.get("type"), radio.attrs.get("name")) == ("radio", "delivery_mode")
+    assert _min_height(_bodies(css, ".entrega label")) >= BIG_BUTTON_MIN_PX
+    light, dark = _split_dark(css.lower())
+    assert any(ACTION_LIGHT in b for b in _bodies(light, ".entrega label:has(input:checked)"))
+    assert any(ACTION_DARK in b for b in _bodies(dark, ".entrega label:has(input:checked)"))
+    main = page.by_id("barra").all(lambda n: "data-principal" in n.attrs)
+    assert [m.text() for m in main] == ["Pedir cotización"]  # abajo, en la barra
+
+
+def test_v4_la_confirmacion_tiene_el_mismo_acabado(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    """Pasa desde el esqueleto: la confirmación ya usa la barra y la tipografía. Se verifica por
+    mutación después del verde."""
+    done = _pages(client, page_app, ref)[2]
+    page = _dom(done.text)
+
+    assert page.all(lambda n: "resumen" in (n.attrs.get("class") or "").split())
+    main = page.by_id("barra").all(lambda n: "data-principal" in n.attrs)
+    assert [m.text() for m in main] == ["Pedir algo más"]
+    assert re.search(r"font-family:\s*Figtree", _css(done.text))
+
+
+def test_v4_ninguna_pantalla_tiene_javascript_propio_ni_atributos_on(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    """Pasa desde el esqueleto (RD-1): se verifica por mutación después del verde."""
+    for response in _pages(client, page_app, ref)[:3]:
+        page = _dom(response.text)
+        assert page.all(lambda n: n.tag == "script" and not n.attrs.get("src")) == []
+        assert page.all(lambda n: any(name.startswith("on") for name in n.attrs)) == []
+
+
+# Detalles de la tarjeta vistos a 360 px el 2026-12-28 (comprobación del autor en V3)
+
+
+def test_v4_la_tarjeta_es_plana_con_precios_en_una_linea_y_botones_a_su_medida(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _catalog(client, page_app)
+
+    card = " ".join(_bodies(css, ".producto"))
+    assert re.search(r"box-shadow:\s*none", card)  # sin la caja con sombra de <article> en Pico
+    assert re.search(r"background(-color)?:\s*(none|transparent)", card)
+    assert re.search(r"white-space:\s*nowrap", " ".join(_bodies(css, ".producto .precio")))
+    assert re.search(r"width:\s*auto", " ".join(_bodies(css, ".producto button")))
