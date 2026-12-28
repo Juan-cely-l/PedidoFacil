@@ -171,3 +171,13 @@ def test_el_formateador_de_errores_de_uvicorn_sigue_ocultando_el_token() -> None
 
     assert line.endswith("Exception in ASGI application /pedir/***/pedido")
     assert TOKEN not in line
+
+
+def test_un_registro_sin_argumentos_tambien_oculta_el_token() -> None:
+    """La rama sin argumentos del filtro (ciclo F1): el mensaje mismo trae la ruta."""
+    record = logging.LogRecord(
+        "uvicorn.error", logging.ERROR, __file__, 1, f"falló /pedir/{TOKEN}/pedido", None, None
+    )
+
+    assert CatalogPathFilter().filter(record) is True
+    assert record.getMessage() == "falló /pedir/***/pedido"

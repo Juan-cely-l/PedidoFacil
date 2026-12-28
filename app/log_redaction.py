@@ -23,10 +23,20 @@ class CatalogPathFilter(logging.Filter):
     """Filtro de los registros de uvicorn: oculta las credenciales de las rutas del catálogo."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """Reescribe el mensaje, sus argumentos y la traza; nunca descarta el registro."""
-        # El mensaje ya formateado, con sus argumentos: sirve para cualquier forma de registro.
-        record.msg = redact_catalog_paths(record.getMessage())
-        record.args = None
+        """Oculta las credenciales en los argumentos o en el mensaje, y en la traza; nunca descarta
+        el registro.
+
+        Con una tupla de argumentos se conserva la tupla: el formateador de accesos de uvicorn la
+        desempaca (cliente, método, ruta, versión y estado), y sin ella la línea se perdía
+        (ciclo F1). Solo sin argumentos se reescribe el mensaje.
+        """
+        if isinstance(record.args, tuple) and record.args:
+            record.args = tuple(
+                redact_catalog_paths(arg) if isinstance(arg, str) else arg for arg in record.args
+            )
+        else:
+            record.msg = redact_catalog_paths(record.getMessage())
+            record.args = None
         if record.exc_info and not record.exc_text:
             # El formateador usa `exc_text` si ya existe: la traza sale sin las credenciales.
             record.exc_text = redact_catalog_paths(
