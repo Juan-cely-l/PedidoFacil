@@ -18,8 +18,9 @@ from sqlmodel import Session
 
 from app.config import Settings
 from app.models.catalog import ProductInput, VariantInput, VariantKind
+from app.models.section import SectionInput
 from app.security import PUBLIC_PATHS
-from app.services import catalog
+from app.services import catalog, sections
 from tests.doubles import FakeIdentityProvider, ReferenceCatalog, seed_reference_catalog
 from tests.integration.test_catalog_page import NOW, Node, _dom, _issue, make_page_app
 from tests.integration.test_catalog_sections import _top_level
@@ -282,3 +283,77 @@ def test_v2_con_cantidad_el_contador_va_en_una_pildora_guayaba(
     light, dark = _split_dark(css.lower())
     assert any(ACTION_LIGHT in body for body in _bodies(light, ".producto .cantidad"))
     assert any(ACTION_DARK in body for body in _bodies(dark, ".producto .cantidad"))
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo V3: la fila de secciones fija arriba (R15 h y k; RD-3)
+
+TOUCH_MIN_PX = 44  # FR-007
+# La fila mide al menos una píldora de 44 px más su relleno: el margen de salto debe superarla.
+STICKY_ROW_MIN_PX = 60
+
+
+def _grouped(client: TestClient, page_app: FastAPI, ref: ReferenceCatalog) -> tuple[Node, str]:
+    with Session(page_app.state.engine) as session:
+        for name, product_id in (("Tortas", ref.torta_id), ("Bebidas", ref.cafe_id)):
+            section = sections.create_section(session, SectionInput(name=name), business_id=1)
+            assert section.id is not None
+            sections.assign_section(session, product_id, section.id, business_id=1)
+    page, css = _catalog(client, page_app)
+    assert page.all(lambda n: n.tag == "nav"), "el catálogo no agrupa"
+    return page, css
+
+
+def _px(value: str) -> float:
+    number, unit = re.fullmatch(r"([\d.]+)(px|rem)", value.strip()).groups()  # type: ignore[union-attr]
+    return float(number) * (16 if unit == "rem" else 1)
+
+
+def test_v3_la_fila_de_secciones_queda_fija_arriba_y_se_desplaza_de_lado(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _grouped(client, page_app, ref)
+
+    row = " ".join(_bodies(css, ".saltos"))
+    assert re.search(r"position:\s*sticky", row)
+    assert re.search(r"top:\s*0", row)
+    assert re.search(r"background(-color)?:\s*var\(--pf-superficie\)", row)  # no se transparenta
+    pills = " ".join(_bodies(css, ".saltos ul"))
+    assert re.search(r"overflow-x:\s*auto", pills)
+    assert re.search(r"flex-wrap:\s*nowrap", pills)  # una sola línea, aun a 360 px
+
+
+def test_v3_cada_salto_es_una_pildora_de_44_px_y_la_activa_sigue_en_guayaba(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    page, css = _grouped(client, page_app, ref)
+
+    pill = " ".join(_bodies(css, ".saltos a"))
+    height = re.search(r"min-height:\s*(\d+)px", pill)
+    assert height is not None
+    assert int(height.group(1)) >= TOUCH_MIN_PX
+    radius = re.search(r"border-radius:\s*(\d+)px", pill)
+    assert radius is not None
+    assert int(radius.group(1)) >= TOUCH_MIN_PX // 2  # una píldora: extremos redondos
+    assert re.search(r"background(-color)?:\s*var\(--pf-suave\)", pill)
+    hrefs = [a.attrs.get("href") or "" for a in page.all(lambda n: n.tag == "a")]
+    jumps = [href for href in hrefs if href.startswith("#s-")]
+    assert jumps
+    for href in jumps:  # RD-3: la regla :target de la parte B, por cada salto
+        assert any(f'a[href="{href}"]' in sel and ":target" in sel for sel, _ in _rules(css))
+
+
+def test_v3_secciones_y_tarjetas_no_quedan_debajo_de_la_fila(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    """La redirección sin HTMX salta a #p-{id}: la tarjeta tampoco debe quedar tapada."""
+    _page, css = _grouped(client, page_app, ref)
+
+    for selector in (".seccion", ".producto"):
+        margins = [
+            _px(m)
+            for body in _bodies(css, selector)
+            for m in re.findall(r"scroll-margin-top:\s*([\d.]+(?:px|rem))", body)
+        ]
+        assert margins, f"falta scroll-margin-top en {selector}"
+        assert max(margins) > STICKY_ROW_MIN_PX, selector
