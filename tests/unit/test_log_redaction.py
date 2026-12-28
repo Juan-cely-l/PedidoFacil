@@ -153,7 +153,8 @@ def test_el_formateador_de_accesos_de_uvicorn_escribe_la_linea_completa_sin_cred
 
 
 def test_el_formateador_de_errores_de_uvicorn_sigue_ocultando_el_token() -> None:
-    """Pasa desde el rojo: se verifica por mutación después del verde."""
+    """Pasaba desde el rojo. Sensibilidad verificada por mutación el 2026-12-28: con el filtro sin
+    ocultar los argumentos de la tupla, falla con `assert False` (la línea trae el token)."""
     from uvicorn.logging import DefaultFormatter  # noqa: PLC0415
 
     record = logging.LogRecord(
@@ -174,7 +175,11 @@ def test_el_formateador_de_errores_de_uvicorn_sigue_ocultando_el_token() -> None
 
 
 def test_un_registro_sin_argumentos_tambien_oculta_el_token() -> None:
-    """La rama sin argumentos del filtro (ciclo F1): el mensaje mismo trae la ruta."""
+    """La rama sin argumentos del filtro (ciclo F1): el mensaje mismo trae la ruta.
+
+    Pasaba al escribirla, después del verde. Sensibilidad verificada por mutación el 2026-12-28:
+    sin ocultar el mensaje, falla con `assert 'falló /pedir...TTTTTT/pedido' == ...`.
+    """
     record = logging.LogRecord(
         "uvicorn.error", logging.ERROR, __file__, 1, f"falló /pedir/{TOKEN}/pedido", None, None
     )
