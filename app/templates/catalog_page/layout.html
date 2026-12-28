@@ -43,12 +43,15 @@
       --pico-primary-border: #c4183c; --pico-primary-hover: #c4183c;
       --pico-primary-hover-background: #c4183c; --pico-primary-hover-border: #c4183c;
       --pico-primary-inverse: #fff;
+      --pf-agregar: #c4183c;
     }
     @media (prefers-color-scheme: dark) {
       button, [role="button"], input[type="radio"] {
         --pico-primary: #cf2c4e; --pico-primary-background: #cf2c4e;
         --pico-primary-border: #cf2c4e; --pico-primary-hover: #cf2c4e;
         --pico-primary-hover-background: #cf2c4e; --pico-primary-hover-border: #cf2c4e;
+        /* Sobre el fondo suave oscuro, #cf2c4e da 3,01; este, 9,11 (research R15 l). */
+        --pf-agregar: #ffb3c2;
       }
     }
     /* FR-007: botones cómodos para el dedo. */
@@ -57,8 +60,27 @@
     .barra { position: sticky; bottom: 0; padding: .75rem 0;
              background: var(--pico-background-color); border-top: 1px solid var(--pico-muted-border-color); }
     .barra [data-principal] { display: flex; justify-content: space-between; width: 100%; margin: 0; }
-    .producto .opcion { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-    .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; }
+    .producto {
+      /* La tarjeta del prototipo (research R15 h): la foto a la izquierda y los datos al lado. */
+      display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: .5rem 1rem;
+      align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--pf-linea);
+    }
+    .producto .foto { display: block; width: 104px; height: 104px; border-radius: 16px; object-fit: cover; }
+    .producto h3 { margin: 0; font-size: 1.05rem; line-height: 1.2; font-weight: 800; }
+    .producto .precio { color: var(--pf-gris); }
+    .producto p { margin: .125rem 0 .5rem; }
+    .producto .elige { color: var(--pf-gris); margin-bottom: 0; }
+    .producto .opcion {
+      grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center;
+      gap: .5rem; padding-left: .5rem;
+    }
+    .producto .controles { display: inline-flex; align-items: center; gap: .5rem; }
+    .agregar { background: var(--pf-suave); color: var(--pf-agregar); border: 0; font-weight: 800; }
+    .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; border-radius: 12px; background: #c4183c; color: #fff; }
+    @media (prefers-color-scheme: dark) {
+      .producto .cantidad { background: #cf2c4e; }
+    }
+    .cantidad span { min-width: 1.5rem; text-align: center; font-weight: 800; }
     .producto button { margin: 0; }
     /* El resumen. FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JS. */
     #entrega-datos { display: none; }

@@ -279,7 +279,6 @@ def test_v2_con_cantidad_el_contador_va_en_una_pildora_guayaba(
     assert counter.button_names() == {"Quitar uno de Café", "Agregar otro de Café"}
     assert "2" in counter.text().split()
     assert "Quitar Café" in card.button_names()  # «Quitar», al lado de la píldora
-    lowered = css.lower()
-    dark = lowered.index("prefers-color-scheme: dark")
-    assert any(ACTION_LIGHT in body for body in _bodies(lowered[:dark], ".producto .cantidad"))
-    assert any(ACTION_DARK in body for body in _bodies(lowered[dark:], ".producto .cantidad"))
+    light, dark = _split_dark(css.lower())
+    assert any(ACTION_LIGHT in body for body in _bodies(light, ".producto .cantidad"))
+    assert any(ACTION_DARK in body for body in _bodies(dark, ".producto .cantidad"))

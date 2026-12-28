@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from app.models.catalog import QuotableItem, item_key
+from app.models.catalog import QuotableItem, VariantKind, item_key
 from app.models.catalog_link import CatalogLink
 from app.models.quote import (
     MAX_LINES,
@@ -248,6 +248,16 @@ class CatalogOption:
     unit_price: int
     quantity: int
 
+    @property
+    def kind(self) -> str | None:
+        """El tipo de la presentación («Tamaño»), del rótulo de `ProductVariant.label`."""
+        return self.variant.partition(": ")[0] if self.variant else None
+
+    @property
+    def value(self) -> str | None:
+        """El valor de la presentación sin su tipo («Mediana»)."""
+        return self.variant.partition(": ")[2] if self.variant else None
+
 
 @dataclass(frozen=True)
 class CatalogProduct:
@@ -258,6 +268,32 @@ class CatalogProduct:
     options: tuple[CatalogOption, ...]
     # La llave de su foto, o None para la imagen genérica; las presentaciones la comparten (FR-016).
     photo_key: str | None = None
+
+    @property
+    def single_kind(self) -> bool:
+        """Todas sus presentaciones son del mismo tipo: cada fila puede decir solo su valor."""
+        return len({option.kind for option in self.options}) == 1
+
+    @property
+    def prompt(self) -> str | None:
+        """«Elige el tamaño», o el texto de su tipo, sobre sus presentaciones.
+
+        Con presentaciones de varios tipos, «Elige una opción» (research R15 h).
+        """
+        if self.options[0].variant is None:
+            return None
+        kind = self.options[0].kind
+        return _CHOOSE.get(kind or "", CHOOSE_ANY) if self.single_kind else CHOOSE_ANY
+
+
+CHOOSE_ANY = "Elige una opción"
+_CHOOSE = {
+    VariantKind.TAMANO.label: "Elige el tamaño",
+    VariantKind.SABOR.label: "Elige el sabor",
+    VariantKind.PESO.label: "Elige el peso",
+    VariantKind.COLOR.label: "Elige el color",
+    VariantKind.MARCA.label: "Elige la marca",
+}
 
 
 # Las primeras tarjetas cargan su foto de inmediato; las demás, al acercarse (research R14 f).
