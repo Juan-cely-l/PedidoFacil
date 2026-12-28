@@ -17,10 +17,13 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.config import Settings
+from app.models.catalog import ProductInput, VariantInput, VariantKind
 from app.security import PUBLIC_PATHS
+from app.services import catalog
 from tests.doubles import FakeIdentityProvider, ReferenceCatalog, seed_reference_catalog
-from tests.integration.test_catalog_page import NOW, _dom, make_page_app
-from tests.integration.test_catalog_taps import _css, _pages, _rules
+from tests.integration.test_catalog_page import NOW, Node, _dom, _issue, make_page_app
+from tests.integration.test_catalog_sections import _top_level
+from tests.integration.test_catalog_taps import ACTION_DARK, ACTION_LIGHT, _css, _pages, _rules
 
 FONT_PATH = "/fuentes/figtree-latin-wght-normal.woff2"
 FONT_DIR = Path(__file__).resolve().parents[2] / "app" / "static" / "fuentes"
@@ -122,3 +125,161 @@ def test_v1_los_estilos_viven_en_un_solo_lugar(
         styles = page.all(lambda n: n.tag == "style")
         assert len(styles) == 1, str(response.url)
         assert styles[0] in head.all(lambda n: n.tag == "style"), str(response.url)
+
+
+# ---------------------------------------------------------------------------------------------
+# Ciclo V2: la tarjeta (R15 h y j)
+
+
+def _with_variants(application: FastAPI, name: str, *variants: tuple[VariantKind, str]) -> int:
+    with Session(application.state.engine) as session:
+        product = catalog.create_product(
+            session, ProductInput(name=name, price=2500), business_id=1
+        )
+        assert product.id is not None
+        for kind, value in variants:
+            catalog.add_variant(
+                session, product.id, VariantInput(kind=kind, value=value), business_id=1
+            )
+        return product.id
+
+
+def _catalog(client: TestClient, page_app: FastAPI, *selected: str) -> tuple[Node, str]:
+    response = client.get(f"/pedir/{_issue(page_app)}", params={"s": list(selected)})
+    assert response.status_code == 200
+    return _dom(response.text), _css(response.text)
+
+
+def _bodies(css: str, selector: str) -> list[str]:
+    """Los cuerpos de las reglas con una parte de selector igual a `selector`."""
+    return [body for sel, body in _rules(css) if selector in _top_level(sel.strip())]
+
+
+def test_v2_la_tarjeta_es_una_cuadricula_con_la_foto_redondeada(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    page, css = _catalog(client, page_app)
+
+    card = " ".join(_bodies(css, ".producto"))
+    assert re.search(r"display:\s*grid", card)
+    assert re.search(r"grid-template-columns:\s*104px", card)
+    photo = " ".join(_bodies(css, ".producto .foto"))
+    assert re.search(r"border-radius:\s*16px\s*;", photo)  # las cuatro esquinas, como el prototipo
+    assert re.search(r"object-fit:\s*cover", photo)
+    assert re.search(r"font-weight:\s*800", " ".join(_bodies(css, ".producto h3")))
+    assert re.search(r"color:\s*var\(--pf-gris\)", " ".join(_bodies(css, ".producto .precio")))
+    (price,) = page.by_id(f"p-{ref.cafe_id}").all(
+        lambda n: "precio" in (n.attrs.get("class") or "").split()
+    )
+    assert price.text() == "$ 3.500"
+
+
+def test_v2_con_presentaciones_dice_que_elegir_y_una_fila_por_presentacion(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    empanada = _with_variants(
+        page_app, "Empanada", (VariantKind.SABOR, "Carne"), (VariantKind.SABOR, "Pollo")
+    )
+    combo = _with_variants(
+        page_app, "Combo", (VariantKind.TAMANO, "Grande"), (VariantKind.SABOR, "Queso")
+    )
+
+    page, _css_text = _catalog(client, page_app)
+
+    torta = page.by_id(f"p-{ref.torta_id}")
+    assert "Elige el tamaño" in torta.text()
+    assert "Tamaño:" not in torta.text()  # cada fila dice solo su valor
+    rows = torta.all(lambda n: "opcion" in (n.attrs.get("class") or "").split())
+    # En el orden de siempre, el de list_quotable_items (por rótulo).
+    assert [row.text().split()[0] for row in rows] == ["Grande", "Mediana"]
+    assert torta.button_names() == {  # los nombres accesibles no cambian (FR-007)
+        "Agregar Torta de chocolate — Tamaño: Mediana",
+        "Agregar Torta de chocolate — Tamaño: Grande",
+    }
+    assert "Elige el sabor" in page.by_id(f"p-{empanada}").text()
+    mixed = page.by_id(f"p-{combo}").text()
+    assert "Elige una opción" in mixed
+    assert "Tamaño: Grande" in mixed  # con tipos mezclados, cada fila dice su tipo
+    assert "Elige" not in page.by_id(f"p-{ref.cafe_id}").text()
+
+
+WCAG_TEXT_MINIMUM = 4.5  # https://www.w3.org/TR/WCAG21/#contrast-minimum
+
+
+def _luminance(color: str) -> float:
+    """Luminancia relativa de sRGB (https://www.w3.org/TR/WCAG21/#dfn-relative-luminance)."""
+    channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(first: str, second: str) -> float:
+    """(L1 + 0.05) / (L2 + 0.05) (https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio)."""
+    lighter, darker = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _split_dark(css: str) -> tuple[str, str]:
+    """El CSS sin los bloques `@media (prefers-color-scheme: dark)`, y esos bloques."""
+    light, dark, rest = "", "", css
+    while DARK in rest:
+        start = rest.index(DARK)
+        opening = rest.index("{", start)
+        depth, end = 0, opening
+        for end in range(opening, len(rest)):
+            depth += {"{": 1, "}": -1}.get(rest[end], 0)
+            if depth == 0:
+                break
+        light += rest[: rest.rindex("@media", 0, start)]
+        dark += rest[opening : end + 1]
+        rest = rest[end + 1 :]
+    return light + rest, dark
+
+
+def _variable(css: str, name: str) -> str:
+    values: list[str] = re.findall(rf"{name}:\s*(#[0-9a-fA-F]{{6}})", css)
+    assert values, f"falta {name}"
+    return values[-1]
+
+
+def test_v2_agregar_es_un_boton_suave_con_contraste_suficiente(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    """El guayaba oscuro de RD-3 (#cf2c4e) sobre el fondo suave oscuro (#3d1a22) da 3,0: por eso
+    «Agregar» tiene su propio color de texto, --pf-agregar, en claro y en oscuro (research R15 l).
+    """
+    page, css = _catalog(client, page_app)
+
+    button = page.by_id(f"p-{ref.cafe_id}").button("Agregar Café")
+    assert "agregar" in (button.attrs.get("class") or "").split()
+    soft = [
+        body
+        for sel, body in _rules(css)
+        if any(part.endswith(".agregar") for part in _top_level(sel.strip()))
+    ]
+    assert soft, "falta la regla del botón suave"
+    joined = " ".join(soft).lower()
+    assert re.search(r"color:\s*var\(--pf-agregar\)", joined)
+    assert re.search(r"background(-color)?:\s*var\(--pf-suave\)", joined)
+    assert ACTION_LIGHT not in joined  # el color va en la variable, no se repite (RD-3)
+    light, dark = _split_dark(css)
+    for mode, block in (("claro", light), ("oscuro", dark)):
+        text, background = _variable(block, "--pf-agregar"), _variable(block, "--pf-suave")
+        ratio = _contrast(text, background)
+        assert ratio >= WCAG_TEXT_MINIMUM, f"{mode}: {text} sobre {background} da {ratio:.2f}"
+
+
+def test_v2_con_cantidad_el_contador_va_en_una_pildora_guayaba(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    page, css = _catalog(client, page_app, f"{ref.cafe_id}x2")
+
+    card = page.by_id(f"p-{ref.cafe_id}")
+    (counter,) = card.all(lambda n: "cantidad" in (n.attrs.get("class") or "").split())
+    assert counter.button_names() == {"Quitar uno de Café", "Agregar otro de Café"}
+    assert "2" in counter.text().split()
+    assert "Quitar Café" in card.button_names()  # «Quitar», al lado de la píldora
+    lowered = css.lower()
+    dark = lowered.index("prefers-color-scheme: dark")
+    assert any(ACTION_LIGHT in body for body in _bodies(lowered[:dark], ".producto .cantidad"))
+    assert any(ACTION_DARK in body for body in _bodies(lowered[dark:], ".producto .cantidad"))
