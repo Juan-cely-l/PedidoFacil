@@ -503,9 +503,9 @@ fotos reales.
 ### Ciclo V2: la tarjeta (R15 h y j)
 
 - [ ] T049c [US2] Rojo. Pruebas en `tests/integration/test_catalog_look.py`:
-  - (a) la tarjeta es una cuadrícula con la foto de 104 px, redondeada a la izquierda; el nombre en negrita y el precio en gris (las reglas existen sobre `.producto`);
+  - (a) la tarjeta es una cuadrícula con la foto de 104 px, redondeada en sus cuatro esquinas (16 px); el nombre en negrita y el precio en gris (las reglas existen sobre `.producto`);
   - (b) con presentaciones de un solo tipo, «Elige el tamaño» (o «el sabor», «el peso», «el color», «la marca») y una fila por presentación con su valor sin el tipo y su precio; con tipos mezclados, «Elige una opción»;
-  - (c) «Agregar» lleva la clase del botón suave, y su color sale de `var(--pico-primary)`, no de un color escrito;
+  - (c) «Agregar» lleva la clase del botón suave, con su texto en `var(--pf-agregar)` y su fondo en `var(--pf-suave)`; la prueba calcula el contraste de esos dos valores con la fórmula de WCAG 2.1, en claro y en oscuro, y exige 4,5 o más;
   - (d) con cantidad, «−», la cantidad y «+» van dentro de `.cantidad`, que es la píldora guayaba;
   - (e) los nombres accesibles de cada botón no cambian (FR-007);
   - (f) RD-3: el guayaba solo va en lo que se toca y en la sección activa.

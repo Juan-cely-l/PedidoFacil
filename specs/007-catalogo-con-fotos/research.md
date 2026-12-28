@@ -681,8 +681,9 @@ Solo se toma su aspecto: nada de su JavaScript.
 
 - **h. Lo que se toma**, en el catálogo, el resumen y la confirmación:
   - Figtree en 400, 600 y 800.
-  - **La tarjeta**: una cuadrícula con la foto cuadrada de 104 px, redondeada a la izquierda, y
-    al lado el nombre en negrita y el precio en gris.
+  - **La tarjeta**: una cuadrícula con la foto cuadrada de 104 px, redondeada en sus cuatro
+    esquinas (16 px, como el prototipo; corrección del autor del 2026-12-27), y al lado el nombre en
+    negrita y el precio en gris.
     - Con presentaciones, «Elige el tamaño» o el texto de su tipo («el sabor», «el peso», «el
       color», «la marca»), y una fila por presentación con su valor y su precio.
     - Si mezcla tipos, «Elige una opción».
@@ -735,7 +736,8 @@ Solo se toma su aspecto: nada de su JavaScript.
   - **RD-3 se mantiene**: guayaba solo en lo que se toca y en la sección activa.
     - El guayaba de los botones sigue saliendo de `--pico-primary`, que hoy solo se define en
       `button`, `[role="button"]` e `input[type="radio"]`.
-    - «Agregar» toma su texto de `var(--pico-primary)`, así que no repite el color.
+    - «Agregar» toma su texto de `--pf-agregar`, que se define dentro de la regla de lo que se
+      toca: `#c4183c` en claro y `#ffb3c2` en oscuro (punto l).
     - **Dos piezas nuevas llevan guayaba sin ser un botón**: la píldora del contador
       (`.producto .cantidad`, que envuelve «−» y «+») y la opción de entrega elegida
       (`.entrega label:has(input:checked)`). Las dos son lo que se toca.
@@ -763,6 +765,7 @@ Solo se toma su aspecto: nada de su JavaScript.
   | Botón guayaba, oscuro | `#ffffff` sobre `#cf2c4e` | 5,09 |
   | «Agregar» suave, claro | `#c4183c` sobre `#fdeaee` | 5,13 |
   | «Agregar» suave, oscuro | `#ffb3c2` sobre `#3d1a22` | 9,11 |
+  | Descartado: el guayaba oscuro de RD-3 sobre el fondo suave oscuro | `#cf2c4e` sobre `#3d1a22` | 3,01 |
   | Precio en gris, claro | `#6b5b56` sobre `#ffffff` | 6,45 |
   | Precio en gris, oscuro | `#bfaea8` sobre `#13171f` | 8,41 |
   | Texto, claro | `#241a17` sobre `#ffffff` | 17,00 |
@@ -773,7 +776,9 @@ Solo se toma su aspecto: nada de su JavaScript.
   - En oscuro, la superficie se fija en `#13171f` con una variable propia, para no depender del
     valor interno de Pico.
   - En oscuro, «Agregar» usa `#ffb3c2` en vez de `#cf2c4e`. El tono oscuro de RD-3 sobre la
-    superficie suave daría poco contraste.
+    superficie suave da 3,01, por debajo de 4,5. Por eso su color va en una variable propia,
+    `--pf-agregar`, y la prueba calcula el contraste con esta fórmula a partir de los valores del
+    CSS, en claro y en oscuro.
   - El modo se elige con `prefers-color-scheme`, como hoy.
 
 - **m. Lo que no se toca**: `base.html` y las plantillas del dueño, que son de PED-119. La única
