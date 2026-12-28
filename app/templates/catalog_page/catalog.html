@@ -29,6 +29,20 @@
       /* La redirección sin HTMX salta al ancla de la tarjeta: tampoco queda debajo de la fila. */
       scroll-margin-top: 5rem;
     }
+    nav.saltos ul {
+      /* Le gana a nav ul:first-of-type de Pico, que pone un margen izquierdo negativo y corta la
+         primera píldora; el gap separa las píldoras. */
+      gap: .625rem; padding: .625rem 0; margin: 0;
+    }
+    .saltos a {
+      /* Anula el margen negativo que Pico pone a los enlaces de nav li, que se comía el gap. */
+      margin: 0;
+    }
+    .seccion + .seccion {
+      /* Aire entre un grupo y el siguiente. */
+      margin-top: 1.5rem;
+    }
+    .seccion h2 { margin: 1rem 0 .25rem; }
     {% for group in view.groups -%}
     main:has(#{{ group.anchor }}:target, #{{ group.anchor }} :target) a[href="#{{ group.anchor }}"]{{ "," if not loop.last }}
     {% endfor -%}

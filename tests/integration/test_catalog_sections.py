@@ -485,3 +485,66 @@ def test_fr023_con_secciones_el_catalogo_sigue_con_un_solo_boton_principal(
     assert len(_groups(page)) == 2
     assert len(page.all(lambda n: "data-principal" in n.attrs)) == 1
     assert _main_action(page).text() == "Ver pedido"
+
+
+# Ajuste del espaciado (después de la parte C): la fila de secciones y la separación entre grupos.
+#
+# Pico 2.1.1 le pone a `nav ul:first-of-type` un margin-left negativo, con especificidad (0,1,2),
+# y a `nav li :where(a, [role=link])` un margen negativo que se come el `gap`. A 360 px, la
+# primera píldora quedaba cortada y las demás, pegadas.
+
+MIN_PILL_GAP_REM = 0.625
+MIN_SECTION_GAP_REM = 1.5
+
+
+def _bodies_of(css: str, selector: str) -> list[str]:
+    """Los cuerpos de las reglas que tienen exactamente ese selector como una de sus partes."""
+    return [body for sel, body in _rules(css) if selector in _top_level(sel.strip())]
+
+
+def _rem(value: str) -> float:
+    """Un largo de CSS en rem (16 px por rem); 0 sin unidad es 0."""
+    match = re.fullmatch(r"([\d.]+)(rem|px)?", value.strip())
+    assert match is not None, value
+    number, unit = float(match.group(1)), match.group(2)
+    return number / 16 if unit == "px" else number
+
+
+def _grouped_css(client: TestClient, page_app: FastAPI, ref: ReferenceCatalog) -> str:
+    _section(page_app, "Tortas", ref.torta_id)
+    _section(page_app, "Bebidas", ref.cafe_id)
+    response = client.get(f"/pedir/{_issue(page_app)}")
+    assert _jumps(_dom(response.text)), "el catálogo no tiene la fila de saltos"
+    return _css(response.text)
+
+
+def test_la_fila_de_secciones_le_gana_al_margen_negativo_de_pico_y_separa_las_pildoras(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    css = _grouped_css(client, page_app, ref)
+
+    row = " ".join(_bodies_of(css, "nav.saltos ul"))  # (0,1,2) gana a nav ul:first-of-type
+    assert re.search(r"(^|[\s;])margin:\s*0\s*;", row), "falta margin: 0 en nav.saltos ul"
+    gap = re.search(r"(^|[\s;])gap:\s*([\d.]+(?:rem|px)?)\s*;", row)
+    assert gap is not None, "falta gap en nav.saltos ul"
+    assert _rem(gap.group(2)) >= MIN_PILL_GAP_REM
+
+
+def test_cada_salto_anula_el_margen_negativo_de_pico(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    css = _grouped_css(client, page_app, ref)
+
+    pills = " ".join(_bodies_of(css, ".saltos a"))
+    assert re.search(r"(^|[\s;])margin:\s*0\s*;", pills), "falta margin: 0 en .saltos a"
+
+
+def test_los_grupos_de_secciones_van_separados(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    css = _grouped_css(client, page_app, ref)
+
+    between = " ".join(_bodies_of(css, ".seccion + .seccion"))
+    margin = re.search(r"margin-top:\s*([\d.]+(?:rem|px)?)", between)
+    assert margin is not None, "falta margin-top en .seccion + .seccion"
+    assert _rem(margin.group(1)) >= MIN_SECTION_GAP_REM

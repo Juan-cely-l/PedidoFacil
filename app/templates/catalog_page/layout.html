@@ -77,9 +77,14 @@
     .producto .elige { color: var(--pf-gris); margin-bottom: 0; }
     .producto .opcion {
       grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center;
-      gap: .5rem; padding-left: .5rem;
+      gap: .5rem; padding-left: .5rem; padding-block: .375rem;
     }
-    .producto .controles { display: inline-flex; align-items: center; gap: .5rem; }
+    .producto .controles {
+      /* En una pantalla angosta, «Quitar» baja de línea en vez de salirse; en las filas de
+         presentaciones, los controles van a la derecha. */
+      display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+      justify-content: flex-end;
+    }
     .agregar { background: var(--pf-suave); color: var(--pf-agregar); border: 0; font-weight: 800; }
     .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; border-radius: 12px; background: #c4183c; color: #fff; }
     @media (prefers-color-scheme: dark) {
@@ -87,6 +92,16 @@
     }
     .cantidad span { min-width: 1.5rem; text-align: center; font-weight: 800; }
     .producto button { margin: 0; width: auto; padding-inline: 1.25rem; }
+    .producto .datos .controles {
+      /* Sin presentaciones, los controles van bajo el precio, a la izquierda. */
+      justify-content: flex-start;
+    }
+    .producto .cantidad button {
+      /* Restar y sumar de 44 px y sin relleno, como el prototipo (FR-007: 44 px como mínimo). */
+      width: 44px; padding: 0; font-size: 1.25rem;
+    }
+    .producto .controles > button { padding-inline: .875rem; }
+    .producto .opcion + .opcion { border-top: 1px solid var(--pf-linea); }
     /* El resumen. FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JS. */
     #entrega-datos { display: none; }
     #pedido:has(input[name="delivery_mode"]:checked) #entrega-datos { display: block; }

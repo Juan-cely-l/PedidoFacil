@@ -454,3 +454,61 @@ def test_v4_la_tarjeta_es_plana_con_precios_en_una_linea_y_botones_a_su_medida(
     assert re.search(r"background(-color)?:\s*(none|transparent)", card)
     assert re.search(r"white-space:\s*nowrap", " ".join(_bodies(css, ".producto .precio")))
     assert re.search(r"width:\s*auto", " ".join(_bodies(css, ".producto button")))
+
+
+# ---------------------------------------------------------------------------------------------
+# Ajuste del espaciado (después de la parte C): los controles se acomodan al ancho
+#
+# A 360 px, en un producto sin presentaciones, el contador y «Quitar» van en la columna de datos
+# (unos 208 px). Con relleno en los botones de restar y sumar, el contador medía unos 140 px y
+# «Quitar» se salía de la pantalla. «Quitar» se queda: el escenario 2 de la historia 1 pide
+# subir, bajar o quitar.
+
+
+def _declares(bodies: list[str], prop: str, value: str) -> bool:
+    """Alguna de las reglas declara `prop: value` (sin confundir `padding` con `padding-inline`)."""
+    pattern = rf"(^|[\s;{{]){re.escape(prop)}:\s*{re.escape(value)}\s*(;|$)"
+    return any(re.search(pattern, body.strip()) for body in bodies)
+
+
+def test_ajuste_los_controles_bajan_de_linea_en_una_pantalla_angosta(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _catalog(client, page_app, f"{ref.cafe_id}x1")
+
+    controls = _bodies(css, ".producto .controles")
+    assert _declares(controls, "flex-wrap", "wrap"), "«Quitar» se sale en vez de bajar de línea"
+
+
+def test_ajuste_restar_y_sumar_miden_44_px_sin_relleno_y_quitar_lleva_el_suyo(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _catalog(client, page_app, f"{ref.cafe_id}x1")
+
+    counter = _bodies(css, ".producto .cantidad button")
+    assert _declares(counter, "width", "44px"), "restar y sumar de 44 px, como el prototipo"
+    assert _declares(counter, "padding", "0"), "restar y sumar sin relleno"
+    remove = _bodies(css, ".producto .controles > button")
+    assert _declares(remove, "padding-inline", ".875rem"), "«Quitar» con su propio relleno"
+
+
+def test_ajuste_los_controles_se_alinean_segun_donde_van(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _catalog(client, page_app)
+
+    assert _declares(_bodies(css, ".producto .controles"), "justify-content", "flex-end")
+    assert _declares(
+        _bodies(css, ".producto .datos .controles"), "justify-content", "flex-start"
+    ), "sin presentaciones, los controles van a la izquierda, bajo el precio"
+
+
+def test_ajuste_las_presentaciones_tienen_aire_y_una_linea_entre_ellas(
+    client: TestClient, page_app: FastAPI, ref: ReferenceCatalog
+) -> None:
+    _page, css = _catalog(client, page_app)
+
+    assert _declares(_bodies(css, ".producto .opcion"), "padding-block", ".375rem")
+    assert _declares(
+        _bodies(css, ".producto .opcion + .opcion"), "border-top", "1px solid var(--pf-linea)"
+    )
