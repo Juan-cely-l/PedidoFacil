@@ -10,6 +10,7 @@ dependencies = [
     "fastapi[standard]>=0.162",
     "httpx2>=2.16.0",
     "itsdangerous>=2.2.0",
+    "pillow>=13.0.0",
     "psycopg[binary]>=3.3.9",
     "pydantic-ai-slim[google]>=2.71.0",
     "pydantic-settings>=2.6",

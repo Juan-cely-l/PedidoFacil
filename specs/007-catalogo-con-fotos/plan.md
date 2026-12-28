@@ -16,7 +16,7 @@ entrega en tres PR:
 |---|---|---|
 | **A** | Historia 1, pedir tocando, sin fotos ni secciones; canal de prueba de la historia 4 (SC-005) | Ninguna |
 | B | Historia 3: secciones | Ninguna |
-| C | Historia 2: fotos (ADR 0008) | Pillow (se justifica en ese PR) |
+| C | Historia 2: fotos (ADR 0008) y acabado visual de la página del cliente | Pillow ≥ 13.0.0 (abajo, «Dependencia nueva de la parte C») |
 
 El criterio que decide toda duda es el de la especificación: **pedir debe ser fácil e intuitivo**.
 
@@ -38,13 +38,15 @@ El detalle, con las fuentes y sus fechas de consulta, está en [research.md](res
 | j | Botón en la bienvenida, la guía y `/catalogo` (FR-001) | Los textos dejan de mencionar comandos; el botón va en `reply_markup`. `start_text(has_catalog=…)`. Hay 4 pruebas que exigen `/catalogo` y contradicen FR-001: se le muestran al autor antes de tocarlas | (R10) |
 | k | Migraciones | Aditivas, con `business_id` y llaves compuestas; `origin` con `server_default`. `upgrade` y `downgrade` probados en SQLite y en PostgreSQL 18 local | (R11) |
 | l | Logs (principio VI) | La aplicación solo registra conteos y motivos; un filtro sobre `uvicorn.access` oculta el token de `/pedir/<token>` | (R12) |
+| m | Fotos (parte C) | `product_photo` aparte, sin relación con `Product`; el catálogo lee solo `product_id` y `photo_key`. Subida reducida a WebP de 150 KB por pasos, sin metadatos, con tope de 10 MB y de 40 megapíxeles. `GET /fotos/{business_id}/{photo_key}` público e inmutable (decisión del autor del 2026-12-26) | `/fotos/{photo_key}` solo con la llave; `/pedir/{token}/fotos/…`; columna en `product`; ImageMagick o pyvips (R14) |
+| n | Acabado visual (parte C) | El aspecto del prototipo aprobado sobre Pico, en un solo `<style>`; Figtree variable servida por la app en una ruta pública exacta; secciones fijas arriba con `scroll-margin-top` en secciones y tarjetas; sin JavaScript propio | Google Fonts; `StaticFiles`; seguir la sección visible con JavaScript (R15) |
 
 ## Contexto técnico
 
 **Lenguaje/versión**: Python 3.12 (uv)
 
 **Dependencias principales**: FastAPI, SQLModel/Alembic, Jinja2, Pico.css, HTMX (desde CDN con SRI, como Pico.css) y httpx2 (bot). **Ninguna
-nueva en las partes A y B.** La parte C agrega Pillow (R14).
+nueva en las partes A y B.** La parte C agrega Pillow (R14 y la sección siguiente).
 
 **Almacenamiento**: PostgreSQL (Neon) en producción y SQLite en pruebas. Tablas nuevas:
 `catalog_link` (A), `catalog_section` (B) y `product_photo` (C).
@@ -108,7 +110,15 @@ app/
 ├── routers/sections.py            # B (nuevo): /secciones… (del dueño)
 ├── routers/catalog.py             # B: /productos/{id}/seccion
 ├── templates/sections/            # B (nuevo), con los estilos de las páginas de productos
-└── models/photo.py …              # C
+├── models/photo.py                # C (nuevo): ProductPhoto
+├── repositories/photos.py         # C (nuevo)
+├── services/photos.py             # C (nuevo): reducir, guardar, reemplazar, quitar y leer
+├── routers/photos.py              # C (nuevo): /fotos/{business_id}/{photo_key}
+├── routers/fonts.py               # C (nuevo): /fuentes/figtree-latin-wght-normal.woff2
+├── routers/catalog.py             # C: /productos/{id}/foto y /foto/eliminar
+├── templates/catalog/detail.html  # C: la foto y su formulario
+├── templates/catalog_page/        # C: la foto en la tarjeta y el acabado visual (R15)
+└── static/fuentes/               # C (nuevo): Figtree woff2 y OFL.txt
 migrations/versions/               # A, B y C: una migración por parte
 
 tests/
@@ -124,6 +134,22 @@ tests/
 - `specs/004-cotizacion-con-ia/contracts/quote-service.md`: el origen, `not_used` y `order_key`.
 - `specs/008-mensajes-sin-pedido/contracts/quote-service.md`: los textos con el botón.
 - `docs/despliegue.md`: el borrado diferido del chat y el filtro del registro de accesos.
+
+## Dependencia nueva de la parte C: Pillow
+
+La constitución pide justificar en este plan toda dependencia nueva (principio IV).
+
+- **Por qué**: FR-017 exige aceptar JPEG, PNG y WebP, reducirlos a 150 KB como máximo y quitarles
+  los datos ocultos. La biblioteca estándar de Python no decodifica ninguno de esos formatos, así
+  que sin un decodificador no se puede cumplir.
+- **Cuál**: `pillow>=13.0.0`, con licencia `MIT-CMU`
+  (https://pypi.org/pypi/pillow/json, consultado el 2026-12-26). Trae ruedas para Linux (`manylinux_2_28_x86_64` para
+  Python 3.12, según `uv.lock`), así que Render no necesita bibliotecas del sistema, y sus tipos («Typing :: Typed») sirven para
+  `mypy --strict`.
+- **Su riesgo**: la 13.0.0 corrige los avisos que tocan JPEG, PNG, EXIF y WebP. El único abierto
+  ese día está en `ImageMath`, que no se usa. Solo se habilitan los decodificadores JPEG, PNG y WebP
+  (R14, punto a).
+- **Dónde se usa**: solo en `app/services/photos.py`.
 
 ## Seguimiento de complejidad
 

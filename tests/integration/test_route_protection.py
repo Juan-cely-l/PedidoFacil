@@ -34,9 +34,12 @@ EXPECTED_PUBLIC = {
     "/auth/google/callback",
     # PED-93: Telegram no tiene sesión; lo protege su token secreto (constitución, principio VI).
     "/telegram/webhook",
+    # PED-118, parte C (research R15 i): la fuente de la página del cliente, una ruta exacta.
+    "/fuentes/figtree-latin-wght-normal.woff2",
 }
 # PED-118 (research R8): las páginas del catálogo las protege el token del enlace, no la sesión.
-EXPECTED_PUBLIC_PREFIXES = ("/pedir/",)
+# Parte C (research R14 e, RD-2): ver una foto es público; subirla y quitarla, no.
+EXPECTED_PUBLIC_PREFIXES = ("/pedir/", "/fotos/")
 
 
 def _is_public(path: str) -> bool:
@@ -134,8 +137,9 @@ def test_sin_sesion_las_rutas_publicas_no_redirigen_al_login(production_app: Fas
 
 
 def test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico(production_app: FastAPI) -> None:
-    """PED-118, ciclo A8 (j), RD-2: lo que va bajo `/pedir/` es público, así que la gestión nunca
-    puede quedar debajo. Las únicas rutas bajo un prefijo público son las del catálogo.
+    """PED-118, ciclo A8 (j), RD-2: lo que va bajo `/pedir/` y `/fotos/` es público, así que la
+    gestión nunca puede quedar debajo. Las únicas rutas bajo un prefijo público son las del
+    catálogo y la que muestra una foto (parte C, research R14 e).
 
     Regresión: pasaba desde A7a. Sensibilidad verificada por mutación el 2026-12-24: con
     `"/productos"` en `PUBLIC_PREFIXES`, falla con `AssertionError: assert {'/pedir/{tok...uct_id}',
@@ -149,4 +153,5 @@ def test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico(production_app: 
         "/pedir/{token}",
         "/pedir/{token}/pedido",
         "/pedir/{token}/listo/{order_key}",
+        "/fotos/{business_id:int}/{photo_key}",
     }

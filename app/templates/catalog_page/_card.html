@@ -1,31 +1,58 @@
-{#- Tarjeta de un producto: cada opción con su precio y sus botones (escenarios 2 y 3). -#}
-{% macro tap(token, product_id, option, action, name, text) -%}
+{#- Tarjeta de un producto (escenarios 2 y 3), con el acabado del prototipo (research R15 h). -#}
+{% macro tap(token, product_id, option, action, name, text, cls="") -%}
 <button type="submit" form="seleccion" name="op" value="{{ action }}:{{ option.item_key }}"
         formaction="/pedir/{{ token }}#p-{{ product_id }}"
         hx-get="/pedir/{{ token }}" hx-include="#seleccion" hx-target="#p-{{ product_id }}"
-        hx-swap="outerHTML" hx-push-url="true"
+        hx-swap="outerHTML" hx-push-url="true"{% if cls %} class="{{ cls }}"{% endif %}
         aria-label="{{ name }}">{{ text }}</button>
 {%- endmacro %}
+{% macro controls(token, product_id, option) -%}
+{% if option.quantity %}
+<div class="controles">
+  <div class="cantidad">
+    {{ tap(token, product_id, option, "menos", "Quitar uno de " ~ option.label, "−") }}
+    <span>{{ option.quantity }}</span>
+    {{ tap(token, product_id, option, "mas", "Agregar otro de " ~ option.label, "+") }}
+  </div>
+  {{ tap(token, product_id, option, "quitar", "Quitar " ~ option.label, "Quitar", "secondary outline") }}
+</div>
+{% elif view.at_limit %}
+<button type="button" class="agregar" disabled aria-label="Agregar {{ option.label }}">Agregar</button>
+{% else %}
+{{ tap(token, product_id, option, "mas", "Agregar " ~ option.label, "Agregar", "agregar") }}
+{% endif %}
+{%- endmacro %}
 <article class="producto" id="p-{{ product.product_id }}">
-  <h3>{{ product.name }}</h3>
+  {#- La foto, o una imagen genérica en línea; las dos con el nombre (FR-007, research R14 f). #}
+  {% if product.photo_key %}
+  <img class="foto" src="/fotos/{{ view.business_id }}/{{ product.photo_key }}" alt="{{ product.name }}"
+       width="104" height="104" decoding="async"{% if product.product_id not in view.eager_photo_ids %} loading="lazy"{% endif %}>
+  {% else %}
+  <svg class="foto" width="104" height="104" viewBox="0 0 104 104" role="img" aria-label="{{ product.name }}">
+    <rect width="104" height="104" fill="#ece9e8"/>
+    <circle cx="52" cy="56" r="26" fill="none" stroke="#b9b2af" stroke-width="5"/>
+    <path d="M30 30h44" stroke="#b9b2af" stroke-width="5" stroke-linecap="round"/>
+  </svg>
+  {% endif %}
+  <div class="datos">
+    <h3>{{ product.name }}</h3>
+    {% if product.prompt %}
+    <p class="elige">{{ product.prompt }}</p>
+    {% else %}
+    {% set option = product.options[0] %}
+    <p class="precio">{{ option.unit_price|cop }}</p>
+    {{ controls(token, product.product_id, option) }}
+    {% endif %}
+  </div>
+  {% if product.prompt %}
   {% for option in product.options %}
   <div class="opcion">
     <div>
-      {% if option.variant %}<span>{{ option.variant }}</span><br>{% endif %}
-      <small>{{ option.unit_price|cop }}</small>
+      <span>{{ option.value if product.single_kind else option.variant }}</span><br>
+      <small class="precio">{{ option.unit_price|cop }}</small>
     </div>
-    {% if option.quantity %}
-    <div class="cantidad">
-      {{ tap(token, product.product_id, option, "menos", "Quitar uno de " ~ option.label, "−") }}
-      <span>{{ option.quantity }}</span>
-      {{ tap(token, product.product_id, option, "mas", "Agregar otro de " ~ option.label, "+") }}
-      {{ tap(token, product.product_id, option, "quitar", "Quitar " ~ option.label, "Quitar") }}
-    </div>
-    {% elif view.at_limit %}
-    <button type="button" disabled aria-label="Agregar {{ option.label }}">Agregar</button>
-    {% else %}
-    {{ tap(token, product.product_id, option, "mas", "Agregar " ~ option.label, "Agregar") }}
-    {% endif %}
+    {{ controls(token, product.product_id, option) }}
   </div>
   {% endfor %}
+  {% endif %}
 </article>

@@ -493,17 +493,294 @@ vacías. Los saltos a cada sección son anclas sin JavaScript.
 
 ### R14. Fotos (historia 2, ADR 0008)
 
-- **Tabla `product_photo`**: `(id, business_id, product_id, content BYTEA, media_type, photo_key)`,
-  con `UNIQUE (product_id, business_id)` (una foto por producto) y la llave compuesta al producto.
-  La lista del catálogo no carga las imágenes (ADR 0008).
-- **Dirección de la foto**: `/fotos/{photo_key}`, donde `photo_key` es aleatorio y cambia con cada
-  foto nueva. Se sirve con `Cache-Control: public, max-age=31536000, immutable`, así que una foto
-  cambiada tiene otra dirección (escenario 2). Una llave de otro negocio, o inexistente, responde
-  404.
-- **Subida**: JPEG, PNG o WebP de hasta 10 MB. Se lee el tipo real del archivo, no la extensión.
-  Se reduce a WebP de 150 KB como máximo, bajando la calidad y el tamaño por pasos, sin EXIF ni
-  metadatos (escenario 5).
-- **Dependencia nueva, solo en la parte C**: Pillow, para decodificar, reducir y quitar los
-  metadatos. Se justifica en ese PR (principio IV). La biblioteca estándar no decodifica JPEG,
-  PNG ni WebP.
-- **Imagen genérica**: un SVG en línea, así que no hace falta una ruta más.
+Lo que sigue es la ampliación del diseño de la parte C (2026-12-26). Lo que ya decían R14 y el
+ADR 0008 se conserva, salvo la dirección de la foto, que cambió el autor el 2026-12-26 (punto e).
+
+- **a. Pillow, la única dependencia nueva** (principio IV; se justifica también en `plan.md`). La
+  biblioteca estándar no decodifica JPEG, PNG ni WebP, y FR-017 exige reducir y quitar los datos
+  ocultos, así que hace falta un decodificador. Se agrega `pillow>=13.0.0` con `uv add`, solo en la
+  rama de la parte C.
+  - Versión 13.0.0, del 2026-10-16, para Python 3.11 o superior, con licencia `MIT-CMU`
+    (https://pypi.org/pypi/pillow/json, consultado el 2026-12-26).
+  - Avisos de seguridad (https://github.com/python-pillow/Pillow/security/advisories, consultado el
+    2026-12-26). La 13.0.0 corrige los que tocan lo que se usa aquí: GHSA-8g5g-8vmr-9782 (JPEG con
+    `draft()`), GHSA-g4qv-2jxx-769h (EXIF de PNG), GHSA-wqgw-9xfh-qf2g (EXIF y TIFF),
+    GHSA-v9pv-5gc8-w2m6 y GHSA-78g4-xqwv-q3g8 (OpenJPEG). Todos dicen «Patched versions: 13.0.0»
+    en su página. Sigue abierto GHSA-rr9w-vmjp-9cg9, que afecta hasta la 13.0.0 y se corrige en la
+    13.1.0. Está en los operadores de división y módulo de `ImageMath`
+    (https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9, consultado el
+    2026-12-26), y esta parte no usa `ImageMath`. La 13.1.0 todavía no estaba publicada en PyPI ese
+    día.
+  - **Superficie mínima**: `Image.open(..., formats=["JPEG", "PNG", "WEBP"])`. Pillow solo prueba esos
+    tres decodificadores, así que un archivo TIFF, PSD, PDF o GIF nunca llega a sus decodificadores,
+    que concentran la mayoría de los avisos de la lista.
+  - Descartados: ImageMagick con Wand y pyvips (exigen una biblioteca del sistema en Render y
+    traen una superficie mayor); reducir en el navegador con `canvas` (exige JavaScript propio y el
+    servidor igual tendría que desconfiar del archivo).
+
+- **b. La tabla `product_photo` y la lectura del catálogo.** Las columnas están en `data-model.md`,
+  parte C. La migración es aditiva: crea solo la tabla, y su `downgrade` la borra y conserva los
+  productos. Se prueba en SQLite y en PostgreSQL 18 local, que también prueba el `BYTEA` con una
+  foto de 150 KB ida y vuelta, byte a byte. `content` es `LargeBinary`, que es `BYTEA` en
+  PostgreSQL y `BLOB` en SQLite.
+  - **Listar el catálogo nunca carga el contenido** (ADR 0008). La única consulta de fotos del
+    catálogo es:
+    `SELECT product_photo.product_id, product_photo.photo_key FROM product_photo WHERE
+    product_photo.business_id = :business_id`.
+  - `ProductPhoto` no tiene relación con `Product`, para que nada la cargue por accidente.
+  - Una prueba escucha `before_cursor_execute` durante `GET /pedir/{token}` y exige que ninguna
+    sentencia nombre `product_photo.content`.
+  - Descartados: una columna en `product`, porque se cargaría con cada producto, que es lo que el
+    ADR evita; una relación con carga perezosa, porque la protección dependería de no tocar el
+    atributo.
+
+- **c. La subida segura**, en `app/services/photos.py`, como una función pura. Recibe el archivo y
+  devuelve los bytes del WebP o un error. Nada se escribe hasta que la reducción salió bien, así
+  que un archivo inválido conserva la foto anterior (escenario 3).
+  - **El tipo real**: lo decide Pillow con los tres formatos admitidos. El nombre del archivo y el
+    `Content-Type` del navegador no se consultan. Un PNG llamado `.jpg` se acepta como PNG, y un
+    texto llamado `.png` se rechaza.
+  - **10 MB**: son 10 000 000 bytes. FR-017 dice «hasta 10 MB», y el valor decimal es el que no se
+    pasa de ninguna de las dos lecturas (10 MiB serían 10 485 760). Dos controles (ajuste del autor
+    del 2026-12-26):
+    1. **Antes de procesar el formulario**: responde 413 sin leer el cuerpo si falta
+       `Content-Length` (una subida con `Transfer-Encoding: chunked` no lo trae) o si pasa de
+       10 016 384 bytes, es decir, 10 MB más 16 384 bytes de margen para los límites y las cabeceras
+       del multipart. El formulario solo tiene el archivo, así que el margen sobra.
+    2. **Después de procesarlo**: `UploadFile.size` se compara con 10 000 000, porque el margen deja
+       pasar un archivo de unos pocos bytes más de 10 MB.
+
+    Si cabe, Starlette guarda en un archivo temporal, y no en memoria, cada archivo de más de 1 MB
+    (`spool_max_size` en `starlette/formparsers.py`). Lo rechazado no toca la base, así que la foto
+    anterior se conserva.
+  - **Bombas de descompresión**: el tope de 40 megapíxeles se revisa con `Image.open`, que solo lee
+    la cabecera, antes de `load()`. `Image.open` es perezoso: identifica el archivo, pero los
+    píxeles no se leen hasta `load()` (https://pillow.readthedocs.io/en/stable/reference/Image.html,
+    consultado el 2026-12-26). Antes de `load()` se comprueba un tope propio de 40 megapíxeles.
+    Pillow avisa recién por encima de `MAX_IMAGE_PIXELS` (89 478 485, «approximately 0.25GB for a
+    24-bit image») y falla en el doble (misma página). Ese margen es demasiado para una instancia
+    gratuita de Render, que tiene 512 MB de RAM (glosario de https://render.com/docs/free,
+    consultado el 2026-12-26). 40 megapíxeles admiten las fotos de 12 y de 48 megapíxeles de un
+    celular. `MAX_IMAGE_PIXELS` queda con su valor por omisión, porque cambiarlo afecta a todo el
+    proceso. Su `DecompressionBombError` se trata como archivo inválido.
+  - **Orientación**: `ImageOps.exif_transpose` se aplica antes de reducir. Así la foto queda derecha
+    aunque se borre el EXIF.
+  - **Reducción por pasos** al WebP: (800 px, calidad 80), (800, 65), (640, 65), (512, 60),
+    (384, 55) y (256, 50), lado mayor y calidad. Se guarda el primero que pesa 150 KB o menos:
+    150 000 bytes, por la misma razón que los 10 MB. Si ninguno cabe, el archivo se rechaza como inválido.
+    - En la prueba, ruido aleatorio a 800 px y calidad 80 pesa unos 277 KB (medido el 2026-12-26
+      con Pillow 13.0.0), así que obliga a bajar por pasos. Una foto real queda muy por debajo.
+    - La tarjeta muestra la foto a 104 px CSS; 800 px alcanzan para tres píxeles por punto y para el
+      detalle del dueño.
+    - Los JPEG llaman a `draft("RGB", (800, 800))` antes de `load()`. Así se decodifican ya
+      reducidos a 1/2, 1/4 o 1/8 del tamaño, sin bajar de 800 px
+      (https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html, consultado el
+      2026-12-26), lo que baja la memoria. La prueba lo comprueba con un espía sobre `draft`.
+  - **Sin metadatos**: se guarda sin pasar `exif`, `icc_profile` ni `xmp`, las opciones con que el
+    WebP de Pillow incluye esos datos (misma página). La prueba lo comprueba sobre lo guardado.
+    Medido el 2026-12-26: un JPEG con EXIF de ubicación y orientación, y con perfil ICC, sale sin
+    `exif` ni `icc_profile`.
+    - El perfil de color se descarta sin convertir a sRGB, así que una foto en Display P3 puede
+      verse un poco menos saturada. Convertir con `ImageCms` está en Pillow, pero no hace falta
+      para un catálogo (YAGNI).
+  - **Animaciones**: de un PNG o un WebP animado se toma el primer cuadro.
+  - **Reemplazar** (ajuste del autor del 2026-12-26): `set_photo` reduce la foto antes de tocar la
+    base. Si el producto ya tiene foto, actualiza esa misma fila (contenido, tipo, llave nueva y
+    `updated_at`) en vez de borrar e insertar, así que reemplazar nunca choca con
+    `UNIQUE (product_id, business_id)`.
+  - **Riesgo aceptado**: dos primeras subidas simultáneas del mismo producto podrían pasar las dos
+    la búsqueda sin foto, y la segunda chocaría con esa restricción en el INSERT. No se maneja ese
+    `IntegrityError`:
+    - Solo el dueño sube fotos, desde la página del producto, de a una.
+    - El choque no deja datos a medias: la base guarda la primera, y la segunda termina en la página
+      de error de la base («No pudimos completar la operación. Inténtalo de nuevo»), como cualquier
+      falla de la base.
+    - Al reintentar, el producto ya tiene foto y se reemplaza sin choque.
+    - Manejarlo exigiría código sin una prueba que lo pidiera.
+
+    Se revisa si un negocio llega a tener varios administradores, como el límite de secciones
+    (R13).
+  - **Mensajes** (FR-025, RD-4), en el detalle del producto, con `role="alert"`, ícono y texto:
+    - tipo no admitido o archivo dañado: 422, «Ese archivo no es una foto JPEG, PNG o WebP. Elige
+      otra foto.»;
+    - más de 40 megapíxeles: 422, «La foto es demasiado grande. Elige una de menor resolución.»;
+    - más de 10 MB: 413, «La foto pesa más de 10 MB. Elige una más liviana.».
+  - Descartados: confiar en la extensión o en el tipo que manda el navegador (los dos se falsifican);
+    `Image.verify()` (no sirve para cargar después y no protege de las bombas); un tope fijo de
+    lado en vez de megapíxeles (rechaza panorámicas que caben en memoria).
+
+- **d. El formulario.** En el detalle del producto: `<form method="post"
+  action="/productos/{id}/foto" enctype="multipart/form-data">` con
+  `<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required>`, y «Quitar
+  foto» en otro formulario. Sin `capture`: MDN dice que si falta, «the user agent is free to decide
+  on its own what to do», y que en un sistema con cámara se ofrece elegir «from an existing file or
+  the creating of a new one»
+  (https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/file y
+  https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/capture, consultados el
+  2026-12-26). `capture` pide la cámara directamente y dejaría fuera la galería. `accept` es solo
+  una ayuda: «doesn't validate the types of the selected files» (misma página), así que el servidor
+  valida igual.
+  - `python-multipart` 0.0.33 ya está, por `fastapi[standard]` (`uv tree --invert --package
+    python-multipart`); no se agrega nada.
+  - La ruta procesa el formulario ella misma (`await request.form(max_files=1, max_fields=1)`)
+    para poder mirar `Content-Length` antes (punto c).
+  - Descartado: subir con HTMX o con JavaScript (el formulario clásico ya funciona en el celular, y
+    el detalle del dueño no usa HTMX).
+
+- **e. Servir la foto: `GET /fotos/{business_id:int}/{photo_key}`** (decisión del autor del
+  2026-12-26).
+  - Busca por negocio y llave, así que una llave con otro negocio, o inexistente, responde 404,
+    como pide el ADR 0008 («mostrar una foto también exige conocer su negocio»). Cuando llegue
+    PED-114, la consulta ya trae el negocio que necesita Row-Level Security.
+  - `photo_key` es `secrets.token_urlsafe(16)`: 22 caracteres, que caben en `VARCHAR(32)`. La
+    llave se valida con su formato exacto, `[A-Za-z0-9_-]{22}`, antes de consultar la base, como el
+    token del catálogo. Una llave que no tiene ese formato responde 404 sin ninguna consulta, y la
+    prueba lo comprueba contando las sentencias.
+  - Responde `image/webp` con `Cache-Control: public, max-age=31536000, immutable` y
+    `X-Content-Type-Options: nosniff`. Una foto nueva tiene otra llave, así que la anterior deja de
+    existir y responde 404 (escenario 2).
+  - `"/fotos/"` entra en `PUBLIC_PREFIXES`, y la lista duplicada `EXPECTED_PUBLIC_PREFIXES` de
+    `test_route_protection.py` se actualiza también, como pide su propio comentario («ampliar lo
+    público exige tocar dos sitios»). `POST /productos/{id}/foto` y
+    `POST /productos/{id}/foto/eliminar` quedan bajo `/productos/`, así que esa prueba los sigue
+    recorriendo como protegidos, sin cambios.
+  - El id numérico del negocio se ve en la dirección de la imagen. No permite nada sin la llave, y
+    FR-003 se refiere al enlace del catálogo, que sigue sin exponerlo.
+  - El registro de accesos no oculta `/fotos/…`: la llave no es un secreto, porque la foto es pública
+    (RD-2).
+  - Descartados: `/fotos/{photo_key}` solo con la llave (no hay negocio con qué comparar y PED-114
+    necesitaría una excepción); `/pedir/{token}/fotos/{photo_key}` (cada enlace nuevo vuelve a
+    descargar todas las fotos, el token va en más direcciones y el detalle del dueño necesitaría
+    otra ruta).
+
+- **f. La imagen genérica**: un `<svg>` en línea de 104 × 104, gris neutro, con un pictograma
+  simple, `role="img"` y `aria-label` con el nombre del producto (FR-007). Se puede pedir igual
+  (escenario 4) y no agrega peticiones. La foto real lleva `alt` con el nombre, `width` y `height`
+  de 104 (sin saltos de diseño al cargar), `decoding="async"` y, desde la quinta tarjeta,
+  `loading="lazy"`. Descartados: un PNG genérico servido por una ruta (una petición más); `alt=""`
+  (FR-007 pide el nombre).
+
+- **g. SC-006** (30 fotos, primera pantalla en menos de 3 s en 4G), sin herramienta nueva:
+  - **Automática**: con 30 productos con foto de 150 KB, el HTML del catálogo pesa menos de 60 KB,
+    cada `<img>` tiene `width` y `height`, solo las cuatro primeras se cargan sin `loading="lazy"`
+    y ninguna foto guardada pasa de 150 KB. Es lo que la página controla: la primera pantalla pide
+    el HTML, Pico.css, Figtree y como mucho cuatro fotos.
+  - **Manual**, en `quickstart.md`: Chrome DevTools trae los perfiles «fast 4G» y «slow 4G»
+    (https://developer.chrome.com/docs/devtools/network/reference#throttling, consultado el
+    2026-12-26). Esa página no da sus cifras. Con la aplicación despierta, la caché desactivada y
+    «Slow 4G», el panel Performance debe mostrar el *Largest Contentful Paint* en menos de 3 s.
+    Chrome no es una dependencia del proyecto. Como DevTools no publica las cifras de sus
+    perfiles, «4G» queda como «Slow 4G», el más lento de los dos: si cumple ahí, cumple en el
+    otro.
+  - Descartado: Lighthouse en la CI o Playwright (herramientas nuevas: se preguntaría al autor, R9).
+
+### R15. Acabado visual de la página del cliente (parte C)
+
+Fuente visual: el prototipo que aprobó el autor (`prototipo-pedido.html`, fuera del repositorio).
+Solo se toma su aspecto: nada de su JavaScript.
+
+- **h. Lo que se toma**, en el catálogo, el resumen y la confirmación:
+  - Figtree en 400, 600 y 800.
+  - **La tarjeta**: una cuadrícula con la foto cuadrada de 104 px, redondeada en sus cuatro
+    esquinas (16 px, como el prototipo; corrección del autor del 2026-12-27), y al lado el nombre en
+    negrita y el precio en gris.
+    - Con presentaciones, «Elige el tamaño» o el texto de su tipo («el sabor», «el peso», «el
+      color», «la marca»), y una fila por presentación con su valor y su precio.
+    - Si mezcla tipos, «Elige una opción».
+    - El tipo sale del rótulo de la variante (`Tamaño: Mediana`), que arma `ProductVariant.label`
+      con las etiquetas de `VariantKind`.
+    - El nombre accesible de cada botón no cambia («Agregar Torta de chocolate — Tamaño: Mediana»).
+  - **Los botones de la tarjeta**: «Agregar» suave (fondo guayaba muy claro y texto guayaba). Con
+    cantidad, el contador «− n +» en una píldora guayaba, con «Quitar» al lado.
+  - **Las secciones** como píldoras en una fila que se desplaza de lado y queda fija arriba
+    (`position: sticky`). La activa va en guayaba, con la regla `:target`/`:has()` de la parte B.
+  - **La barra de abajo**: «Ver pedido (n)» y el total, en un botón grande.
+  - **El resumen**: el total grande, «Domicilio» y «Lo recojo» como dos botones grandes (los mismos
+    radios de hoy, con su `label` como botón) y «Pedir cotización» abajo.
+  - **La confirmación**: el resumen y «Pedir algo más», con el mismo acabado.
+
+  **Lo que no se toma**: el seguimiento de la sección visible al desplazarse (exige JavaScript),
+  el marco del celular, el chat simulado y el fondo rosado, que es del marco de la maqueta.
+
+- **i. Figtree desde la propia aplicación.**
+  - **El archivo**: `figtree-latin-wght-normal.woff2` (19 472 bytes) del paquete
+    `@fontsource-variable/figtree` 6.0.0, con licencia `OFL-1.1`
+    (https://data.jsdelivr.com/v1/packages/npm/@fontsource-variable/figtree@6.0.0 y su
+    `package.json`, consultados el 2026-12-26). Es la fuente variable, con un eje `wght` de 300 a
+    900 (https://github.com/google/fonts/blob/main/ofl/figtree/METADATA.pb, consultado el
+    2026-12-26), así que un solo archivo da los tres pesos.
+  - **La licencia**: SIL Open Font License 1.1, «Copyright 2022 The Figtree Project Authors»
+    (https://github.com/google/fonts/blob/main/ofl/figtree/OFL.txt, consultado el 2026-12-26). Junto
+    al woff2, en `app/static/fuentes/`, van el texto de la licencia (`OFL.txt`) y su origen
+    (`ORIGEN.md`): paquete, versión, la URL de descarga y la fecha.
+  - **Cómo se sirve**: `GET /fuentes/figtree-latin-wght-normal.woff2`, en `app/routers/fonts.py`, una `APIRoute` que lee el
+    archivo del repositorio, con `font/woff2` y `Cache-Control: public, max-age=31536000,
+    immutable`. Es una ruta pública exacta en `PUBLIC_PATHS`, no un prefijo. La prueba de RD-2 la
+    ve como cualquier ruta, y su lista duplicada `EXPECTED_PUBLIC` se actualiza.
+  - **Cómo se usa**: `@font-face` con `font-display: swap`, y
+    `font-family: Figtree, system-ui, sans-serif` como respaldo.
+  - **Por qué así**: la fuente sale del mismo origen, así que no hay un servicio nuevo, nadie
+    externo ve la visita y el token tampoco sale (las páginas ya llevan `Referrer-Policy:
+    no-referrer`).
+  - **Las tildes**: el subconjunto «latin» se verifica a mano en `quickstart.md` (tildes, «ñ»,
+    «¿» y «¡»).
+  - Descartados: Google Fonts (otro servicio que ve la IP de cada cliente); montar `StaticFiles`
+    (queda fuera del mecanismo de dependencias, y la prueba de RD-2 recorre solo `APIRoute`); tres
+    archivos de peso fijo (tres descargas en vez de una).
+
+- **j. Pico sigue siendo la base** (RD-1). El acabado son variables y reglas propias encima de
+  Pico, en un solo lugar: el `<style>` de `catalog_page/layout.html`.
+  - Los `<style>` sueltos de `summary.html` y `done.html` pasan ahí.
+  - Las variables propias llevan el prefijo `--pf-`: superficie, texto, gris, línea y guayaba
+    suave, en claro y en oscuro.
+  - **RD-3 se mantiene**: guayaba solo en lo que se toca y en la sección activa.
+    - El guayaba de los botones sigue saliendo de `--pico-primary`, que hoy solo se define en
+      `button`, `[role="button"]` e `input[type="radio"]`.
+    - «Agregar» toma su texto de `--pf-agregar`, que se define dentro de la regla de lo que se
+      toca: `#c4183c` en claro y `#ffb3c2` en oscuro (punto l).
+    - **Dos piezas nuevas llevan guayaba sin ser un botón**: la píldora del contador
+      (`.producto .cantidad`, que envuelve «−» y «+») y la opción de entrega elegida
+      (`.entrega label:has(input:checked)`). Las dos son lo que se toca.
+    - La prueba `test_rd3_el_guayaba_solo_va_en_lo_que_se_toca_y_en_la_seccion_activa`
+      (`tests/integration/test_catalog_sections.py`) solo admite los tres selectores de hoy y la
+      sección activa. **Se propone agregar esos dos selectores a su lista `TOUCHABLE`**, con su
+      motivo en el docstring. No contradice la especificación: la prueba es más estricta que RD-3.
+      Se le muestra al autor antes de tocarla.
+
+- **k. La fila de secciones fija arriba.** Con `position: sticky; top: 0`, la fila taparía lo que
+  queda debajo de ella al saltar. Por eso `.seccion` y también `.producto` llevan
+  `scroll-margin-top` igual a la altura de la fila más un margen. La redirección sin HTMX salta a
+  `#p-{id}`, y la tarjeta no debe quedar debajo de la fila. La prueba lo exige para los dos
+  selectores.
+
+- **l. Modo oscuro y contraste.** Medido el 2026-12-26 con la fórmula de WCAG 2.1, «(L1 + 0.05) /
+  (L2 + 0.05)» con la luminancia relativa de sRGB y el umbral 0.04045
+  (https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio y
+  https://www.w3.org/TR/WCAG21/#dfn-relative-luminance, consultados el 2026-12-26). El mínimo para
+  texto es 4,5:
+
+  | Uso | Texto sobre fondo | Contraste |
+  |---|---|---|
+  | Botón guayaba, claro | `#ffffff` sobre `#c4183c` | 5,93 |
+  | Botón guayaba, oscuro | `#ffffff` sobre `#cf2c4e` | 5,09 |
+  | «Agregar» suave, claro | `#c4183c` sobre `#fdeaee` | 5,13 |
+  | «Agregar» suave, oscuro | `#ffb3c2` sobre `#3d1a22` | 9,11 |
+  | Descartado: el guayaba oscuro de RD-3 sobre el fondo suave oscuro | `#cf2c4e` sobre `#3d1a22` | 3,01 |
+  | Precio en gris, claro | `#6b5b56` sobre `#ffffff` | 6,45 |
+  | Precio en gris, oscuro | `#bfaea8` sobre `#13171f` | 8,41 |
+  | Texto, claro | `#241a17` sobre `#ffffff` | 17,00 |
+  | Texto, oscuro | `#ffffff` sobre `#13171f` | 17,95 |
+  | Píldora de sección, claro | `#241a17` sobre `#fdeaee` | 14,72 |
+  | Píldora de sección, oscuro | `#f7efec` sobre `#3d1a22` | 13,52 |
+
+  - En oscuro, la superficie se fija en `#13171f` con una variable propia, para no depender del
+    valor interno de Pico.
+  - En oscuro, «Agregar» usa `#ffb3c2` en vez de `#cf2c4e`. El tono oscuro de RD-3 sobre la
+    superficie suave da 3,01, por debajo de 4,5. Por eso su color va en una variable propia,
+    `--pf-agregar`, y la prueba calcula el contraste con esta fórmula a partir de los valores del
+    CSS, en claro y en oscuro.
+  - El modo se elige con `prefers-color-scheme`, como hoy.
+
+- **m. Lo que no se toca**: `base.html` y las plantillas del dueño, que son de PED-119. La única
+  página del dueño que cambia es el detalle del producto, para subir y quitar la foto, con los
+  estilos actuales de Pico.

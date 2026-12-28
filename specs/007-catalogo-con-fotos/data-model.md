@@ -95,4 +95,7 @@ Como máximo 20 secciones por negocio (FR-019), comprobado en el servicio.
 | `content` | `BYTEA` / `BLOB`, NOT NULL | Ya reducida a 150 KB como máximo y sin metadatos (FR-017) |
 | `updated_at` | fecha y hora con zona, NOT NULL | |
 
-Las presentaciones usan la foto de su producto (FR-016).
+Las presentaciones usan la foto de su producto (FR-016). `ProductPhoto` no tiene relación con
+`Product`: el catálogo solo lee `product_id` y `photo_key` (ADR 0008, research R14). La foto se
+sirve en `/fotos/{business_id}/{photo_key}`, y se busca por las dos (decisión del autor del
+2026-12-26). La llave foránea al negocio es `RESTRICT`, como en las demás tablas.

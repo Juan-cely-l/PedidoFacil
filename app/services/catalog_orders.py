@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
-from app.models.catalog import QuotableItem, item_key
+from app.models.catalog import QuotableItem, VariantKind, item_key
 from app.models.catalog_link import CatalogLink
 from app.models.quote import (
     MAX_LINES,
@@ -34,7 +34,7 @@ from app.models.quote import (
 from app.repositories import catalog_links as link_repository
 from app.repositories import quotes as quote_repository
 from app.repositories import sections as section_repository
-from app.services import catalog
+from app.services import catalog, photos
 
 logger = logging.getLogger("pedidofacil.catalog_orders")
 
@@ -248,6 +248,16 @@ class CatalogOption:
     unit_price: int
     quantity: int
 
+    @property
+    def kind(self) -> str | None:
+        """El tipo de la presentación («Tamaño»), del rótulo de `ProductVariant.label`."""
+        return self.variant.partition(": ")[0] if self.variant else None
+
+    @property
+    def value(self) -> str | None:
+        """El valor de la presentación sin su tipo («Mediana»)."""
+        return self.variant.partition(": ")[2] if self.variant else None
+
 
 @dataclass(frozen=True)
 class CatalogProduct:
@@ -256,8 +266,38 @@ class CatalogProduct:
     product_id: int
     name: str
     options: tuple[CatalogOption, ...]
+    # La llave de su foto, o None para la imagen genérica; las presentaciones la comparten (FR-016).
+    photo_key: str | None = None
+
+    @property
+    def single_kind(self) -> bool:
+        """Todas sus presentaciones son del mismo tipo: cada fila puede decir solo su valor."""
+        return len({option.kind for option in self.options}) == 1
+
+    @property
+    def prompt(self) -> str | None:
+        """«Elige el tamaño», o el texto de su tipo, sobre sus presentaciones.
+
+        Con presentaciones de varios tipos, «Elige una opción» (research R15 h).
+        """
+        if self.options[0].variant is None:
+            return None
+        kind = self.options[0].kind
+        return _CHOOSE.get(kind or "", CHOOSE_ANY) if self.single_kind else CHOOSE_ANY
 
 
+CHOOSE_ANY = "Elige una opción"
+_CHOOSE = {
+    VariantKind.TAMANO.label: "Elige el tamaño",
+    VariantKind.SABOR.label: "Elige el sabor",
+    VariantKind.PESO.label: "Elige el peso",
+    VariantKind.COLOR.label: "Elige el color",
+    VariantKind.MARCA.label: "Elige la marca",
+}
+
+
+# Las primeras tarjetas cargan su foto de inmediato; las demás, al acercarse (research R14 f).
+EAGER_PHOTOS = 4
 OTHERS_ANCHOR = "s-otros"
 OTHERS_TITLE = "Otros"
 
@@ -282,7 +322,15 @@ class CatalogView:
     products: tuple[CatalogProduct, ...]
     selection: CatalogSelection
     priced: PricedSelection
+    # El negocio del enlace: la dirección de cada foto lo lleva (/fotos/{negocio}/{llave}).
+    business_id: int
     groups: tuple[CatalogGroup, ...] = ()
+
+    @property
+    def eager_photo_ids(self) -> frozenset[int]:
+        """Las tarjetas que cargan su foto de inmediato: las primeras, en el orden de la página."""
+        shown = [p for g in self.groups for p in g.products] if self.groups else self.products
+        return frozenset(product.product_id for product in shown[:EAGER_PHOTOS])
 
     @property
     def at_limit(self) -> bool:
@@ -336,14 +384,15 @@ def catalog_view(session: Session, selection: CatalogSelection, *, business_id: 
     """
     quantities = {selected.item_key: selected.quantity for selected in selection.items}
     items = catalog.list_quotable_items(session, business_id=business_id)
+    keys = photos.photo_keys(session, business_id=business_id)  # sin el contenido (ADR 0008)
     products: list[CatalogProduct] = []
     for product_id, group in groupby(items, key=lambda item: item.product_id):
         options = tuple(_option(item, quantities) for item in group)
         name = options[0].label.partition(" — ")[0]
-        products.append(CatalogProduct(product_id, name, options))
+        products.append(CatalogProduct(product_id, name, options, keys.get(product_id)))
     priced = price_selection(session, selection, business_id=business_id)
     groups = _groups(session, products, business_id=business_id)
-    return CatalogView(tuple(products), selection, priced, groups)
+    return CatalogView(tuple(products), selection, priced, business_id, groups)
 
 
 def _groups(

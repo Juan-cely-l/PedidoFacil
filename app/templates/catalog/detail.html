@@ -12,6 +12,29 @@
 </article>
 
 <section>
+  <h2>Foto</h2>
+  {% if photo_url %}
+  <img src="{{ photo_url }}" alt="{{ product.name }}" width="208" height="208" style="object-fit: cover; border-radius: var(--pico-border-radius);">
+  {% else %}
+  <p>Sin foto: el catálogo muestra una imagen genérica.</p>
+  {% endif %}
+  {#- Sin `capture`: el celular deja elegir de la galería o tomar la foto (research R14 d). #}
+  <form method="post" action="/productos/{{ product.id }}/foto" enctype="multipart/form-data">
+    <label>
+      {{ "Otra foto" if photo_url else "Foto" }} (JPEG, PNG o WebP, hasta 10 MB)
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required{% if photo_error %} aria-invalid="true" aria-describedby="foto-error"{% endif %}>
+      {% if photo_error %}<small id="foto-error" role="alert"><span aria-hidden="true">⚠️</span> {{ photo_error }}</small>{% endif %}
+    </label>
+    <button type="submit">{{ "Cambiar foto" if photo_url else "Subir foto" }}</button>
+  </form>
+  {% if photo_url %}
+  <form method="post" action="/productos/{{ product.id }}/foto/eliminar">
+    <button type="submit" class="secondary">Quitar foto</button>
+  </form>
+  {% endif %}
+</section>
+
+<section>
   <h2>Sección</h2>
   <form method="post" action="/productos/{{ product.id }}/seccion">
     <fieldset role="group">

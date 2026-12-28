@@ -13,6 +13,7 @@ from app.models.catalog import (
     VariantKind,
 )
 from app.models.catalog_link import CatalogLink, Channel
+from app.models.photo import ProductPhoto
 from app.models.quote import (
     AiOutcome,
     DeliveryMode,
@@ -35,6 +36,7 @@ __all__ = [
     "LineStatus",
     "Product",
     "ProductInput",
+    "ProductPhoto",
     "ProductVariant",
     "QuotableItem",
     "Quote",

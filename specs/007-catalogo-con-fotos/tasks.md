@@ -401,20 +401,206 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
   | HTMX con secciones | `test_htmx_el_toque_en_una_seccion_responde_solo_la_tarjeta_y_la_barra` | `tests/integration/test_catalog_sections.py` |
   | Migración `6961773b42b3` | `test_downgrade_de_la_parte_b_borra_las_secciones_y_conserva_los_productos`, `test_los_productos_existentes_quedan_sin_seccion`, `test_upgrade_y_downgrade_de_la_parte_b_en_postgresql`; `test_migraciones_coinciden_con_los_modelos` | `tests/integration/test_migrations.py`, `tests/integration/test_migrations_postgres.py` |
 
-# Parte C: fotos (historia 2, ADR 0008), en su propio PR
+# Parte C: fotos (historia 2, ADR 0008) y acabado visual (R15), en su propio PR
 
-- [ ] T043 [US2] Justificar Pillow en este plan y agregarla con `uv add`, solo en la rama de la parte C.
-- [ ] T044 [US2] Rojo: modelo `ProductPhoto`, migración y pruebas de migración.
-- [ ] T045 [US2] ⛔ ALTO, verde y commit.
-- [ ] T046 [US2] Rojo: servicio de fotos en `tests/unit/test_photos.py`:
-  - el tipo real del archivo, no la extensión;
-  - hasta 10 MB, reducida a 150 KB o menos, en WebP y sin EXIF (escenario 5);
-  - reemplazar cambia `photo_key` (escenario 2);
-  - un archivo inválido conserva la foto anterior (escenario 3);
-  - la foto de otro negocio responde como inexistente.
-- [ ] T047 [US2] ⛔ ALTO, verde y commit.
-- [ ] T048 [US2] Rojo: `GET /fotos/{photo_key}` (público, `Cache-Control immutable`), `POST /productos/{id}/foto` y `/foto/eliminar` (protegidos), la foto o la imagen genérica en el catálogo con `alt` igual al nombre (FR-007), y SC-006 medido con 30 fotos.
-- [ ] T049 [US2] ⛔ ALTO, verde, mutaciones, cierre, push y PR del autor.
+**Rama**: `feature/PED-118-catalogo-fotos`, desde `main` con las partes A y B (62fff2b). Mismo
+proceso: cada ciclo con su rojo (esqueletos con `NotImplementedError`, nunca un fallo de
+importación), su ⛔ ALTO, su verde con la suite completa y la mutación de las pruebas sin rojo
+natural, con la evidencia en su docstring. Línea base: 1397 pasan y 13 se omiten (99,72 %).
+
+**Objetivo**: el dueño sube, cambia y quita la foto de un producto desde su celular; el cliente la
+ve en el catálogo, o una imagen genérica; y la página del cliente se ve como el prototipo aprobado,
+sin cambiar el recorrido de 5 toques. Las fotos de prueba se generan en cada prueba, nunca son
+fotos reales.
+
+- [x] T043 [US2] Pillow justificada en `plan.md` («Dependencia nueva de la parte C») y en research R14 (a), y agregada con `uv add "pillow>=13.0.0"` en esta rama (13.0.0). Commit `build(PED-118): …` con `pyproject.toml` y `uv.lock`, después del visto bueno del diseño.
+
+### Ciclo C1: modelo y migración (FR-016, FR-018, FR-021; R14 b)
+
+- [x] T044 [US2] Rojo: el modelo `ProductPhoto` en `app/models/photo.py` (sin migración). Pruebas en `tests/integration/test_migrations.py`:
+  - (a) `test_migraciones_coinciden_con_los_modelos` ya existe y debe fallar por la tabla que falta;
+  - (b) `upgrade` crea `product_photo` con sus columnas, `content` como binario y `photo_key` `UNIQUE`;
+  - (c) `UNIQUE (product_id, business_id)`: una segunda foto del mismo producto se rechaza;
+  - (d) con `PRAGMA foreign_keys = ON`, la llave compuesta rechaza la foto de un producto de otro negocio;
+  - (e) `downgrade` borra la tabla y conserva los productos.
+
+  En `tests/integration/test_migrations_postgres.py` (se omite sin `TEST_POSTGRES_URL`): (f) `upgrade` y `downgrade` de la parte C en PostgreSQL 18 local; (g) `content` es `bytea` y una foto de 150 KB (150 000 bytes) vuelve byte a byte; (h) la llave compuesta en PostgreSQL. Fallo esperado: la tabla no existe y la comparación con los modelos reporta diferencias.
+- [x] T045 [US2] ⛔ ALTO del rojo C1. Commit `test(PED-118): …`. Verde: la migración aditiva `migrations/versions/2026122x_<rev>_fotos_de_productos.py`. Correr (f) a (h) en PostgreSQL 18 local con Podman, con `TEST_POSTGRES_URL` solo en el comando, y apagar Podman al terminar. Commit `feat(PED-118): …`. Mutación de lo que pase sin rojo natural.
+  - **Hecho**: 471ed06 rojo (6 en SQLite y 3 en PostgreSQL, por aserción), 2f19e29 verde (migración `b7c41e9d2a50`, solo `create_table`; ida y vuelta sin diferencias con los modelos en SQLite y PostgreSQL 18.7). Sin mutaciones.
+
+### Ciclo C2: reducir la foto (escenarios 3 y 5, FR-017; R14 c)
+
+- [x] T046 [US2] Rojo: esqueleto de `reduce_photo` en `app/services/photos.py`, con `InvalidPhotoError`, `PhotoTooLargeError` y `PhotoTooManyPixelsError`. Pruebas unitarias en `tests/unit/test_photos.py`, con archivos generados en la prueba:
+  - (a) un PNG con nombre `.jpg` se acepta por su tipo real (la función no recibe el nombre) y sale WebP;
+  - (b) un texto con nombre `.png`, un GIF y un BMP se rechazan con `InvalidPhotoError` (solo JPEG, PNG y WebP);
+  - (c) un archivo de más de 10 MB (10 000 000 bytes) se rechaza con `PhotoTooLargeError` sin decodificarlo;
+  - (d) una imagen de más de 40 megapíxeles generada en la prueba (un PNG de 1 bit de 8000 × 5100, que pesa poco) se rechaza con `PhotoTooManyPixelsError`, y `load()` nunca se llama (espía): el tope se revisa con lo que `Image.open` lee de la cabecera;
+  - (e) escenario 5: un JPEG con EXIF de ubicación y orientación 6, y con perfil ICC, sale derecho (ancho y alto intercambiados y un píxel de marca en su lugar) y sin `exif`, `icc_profile` ni `xmp`, y con `getexif()` vacío;
+  - (f) una imagen de ruido que a 800 px y calidad 80 pasa de 150 KB baja por pasos hasta 150 KB o menos, y su lado mayor no pasa de 800;
+  - (g) con un tope imposible (`max_bytes` muy chico), ningún paso cabe y se rechaza con `InvalidPhotoError`;
+  - (h) un archivo dañado (un JPEG cortado) se rechaza con `InvalidPhotoError`, no con una excepción de Pillow;
+  - (i) un PNG con transparencia conserva el canal alfa en el WebP;
+  - (j) un JPEG grande generado en la prueba se decodifica con `draft("RGB", (800, 800))` antes de `load()` (espía sobre `draft`), y el resultado no pasa de 800 px.
+
+  Fallo esperado: `NotImplementedError`.
+- [x] T047 [US2] ⛔ ALTO del rojo C2. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 489f42c rojo (18 por `NotImplementedError`, con los casos del autor: bomba de Pillow, animaciones, CMYK y paleta con transparencia), 2f45571 verde. Sin mutaciones.
+
+### Ciclo C3: guardar, reemplazar, quitar y leer (escenarios 2, 3 y 6, FR-016, FR-021)
+
+- [x] T047b [US2] Rojo: esqueletos de `set_photo`, `remove_photo`, `get_photo` y `photo_keys` en `app/services/photos.py` y de `app/repositories/photos.py`. Pruebas en `tests/unit/test_photos.py`:
+  - (a) `set_photo` guarda el WebP reducido con una `photo_key` de 22 caracteres;
+  - (b) escenario 2: reemplazar cambia `photo_key`, deja una sola fila y la llave anterior ya no se encuentra;
+  - (c) escenario 3: un archivo inválido deja la foto anterior igual (misma llave y mismo contenido);
+  - (d) `remove_photo` la borra; quitar la de un producto sin foto no falla;
+  - (e) FR-021: subir o quitar la foto de un producto de otro negocio da `ProductNotFoundError` y no cambia nada; `get_photo` con la llave de otro negocio da `PhotoNotFoundError`, igual que una inexistente;
+  - (f) `photo_keys` devuelve `{product_id: photo_key}` del negocio, y la sentencia que ejecuta no nombra `product_photo.content` (`before_cursor_execute`);
+  - (g) escenario 6: la foto vive en la base, así que una sesión nueva sobre la misma base la encuentra.
+
+  Fallo esperado: `NotImplementedError`.
+- [x] T047c [US2] ⛔ ALTO del rojo C3. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 9ad4259 rojo (9 por `NotImplementedError`), d085a99 verde (`set_photo` reduce antes de tocar la base y actualiza la misma fila), 2d5a1cd riesgo aceptado de dos primeras subidas simultáneas (R14 c). Sin mutaciones.
+
+### Ciclo C4: las rutas (escenarios 1 a 3, FR-015, RD-2; R14 d y e)
+
+- [x] T048 [US2] Rojo: esqueletos de `app/routers/photos.py` (`GET /fotos/{business_id:int}/{photo_key}`) y de `POST /productos/{product_id}/foto` y `POST /productos/{product_id}/foto/eliminar` en `app/routers/catalog.py`. Pruebas en `tests/integration/test_photo_pages.py`:
+  - (a) escenario 1: subir desde el detalle (multipart) responde 303 al detalle, y el detalle muestra la foto con `alt` igual al nombre;
+  - (b) el formulario es `multipart/form-data`, con `accept="image/jpeg,image/png,image/webp"` y sin `capture`; «Quitar foto» solo aparece con foto;
+  - (c) `GET /fotos/{negocio}/{llave}` responde `image/webp` con `Cache-Control: public, max-age=31536000, immutable` y `X-Content-Type-Options: nosniff`, sin sesión;
+  - (d) escenario 2: tras reemplazar, la dirección nueva es otra y la anterior responde 404;
+  - (e) escenario 3: un archivo inválido responde 422 y uno de más de 10 MB 413, cada uno con su mensaje con `role="alert"`, ícono y texto (RD-4), y la foto anterior sigue en el detalle;
+  - (f) antes de procesar el formulario, 413 sin leer el cuerpo si falta `Content-Length` (una subida con `Transfer-Encoding: chunked`) o si pasa de 10 016 384 bytes; en los dos casos la foto anterior se conserva;
+  - (f2) después de procesarlo, un archivo de 10 000 001 bytes cuyo envío cabe en el margen responde 413 por `UploadFile.size`, y la foto anterior se conserva;
+  - (g) FR-021: la llave con otro negocio, una inexistente y una mal formada responden 404; la mal formada (largo o caracteres distintos de `[A-Za-z0-9_-]{22}`) no ejecuta ninguna sentencia (`before_cursor_execute`); subir o quitar la foto de un producto ajeno responde 404 y no cambia nada;
+  - (h) RD-2: sin sesión, las dos rutas de gestión redirigen al login; `/fotos/` está en `PUBLIC_PREFIXES` y en `EXPECTED_PUBLIC_PREFIXES` de `test_route_protection.py` (se actualizan las dos), y esa prueba sigue recorriendo las dos rutas de gestión como protegidas.
+
+  Fallo esperado: `NotImplementedError` y, en (b), el detalle sin el formulario.
+- [x] T048b [US2] ⛔ ALTO del rojo C4. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 71a9cde rojo (21: 17 por `NotImplementedError` y 4 por aserción; `test_route_protection.py` con `/fotos/` y su ruta, aprobado por el autor), 6704dcf verde (`upload_photo` con el `Request`, `Content-Length` antes de `request.form()`, `run_in_threadpool` y `form.close()` en un `finally`), c605ff6 mutaciones: la prueba de la sesión, y la de la misma fila, que no detectaba borrar e insertar con una sola foto y se corrigió.
+
+### Ciclo C5: la foto en el catálogo (escenarios 1 y 4, FR-007, SC-006; R14 f y g)
+
+- [x] T048c [US2] Rojo: la foto en `catalog_view` y en `_card.html`. Pruebas en `tests/integration/test_catalog_photos.py`:
+  - (a) escenario 1: la tarjeta con foto lleva `<img>` con `src="/fotos/{negocio}/{llave}"`, `alt` igual al nombre, `width` y `height` de 104 y `decoding="async"`;
+  - (b) escenario 4: sin foto, un `<svg>` en línea con `role="img"` y `aria-label` igual al nombre, y el producto se pide igual;
+  - (c) las presentaciones usan la foto de su producto (FR-016): una sola imagen por tarjeta;
+  - (d) listar el catálogo no carga el contenido de las fotos: ninguna sentencia de `GET /pedir/{token}` nombra `product_photo.content`;
+  - (e) FR-021: el catálogo de un enlace solo muestra fotos de su negocio;
+  - (f) HTMX: la tarjeta que responde un toque trae su foto;
+  - (g) SC-006 automática: con 30 productos con foto, el HTML pesa menos de 60 KB, solo las cuatro primeras `<img>` van sin `loading="lazy"` y todas tienen `width` y `height`.
+
+  Fallo esperado: la tarjeta no tiene imagen.
+- [x] T049 [US2] ⛔ ALTO del rojo C5. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 3f33337 rojo (7 por aserción), f331917 verde, 0018d5d mutación de la prueba sin el campo `photo` y la medición de SC-006 en `quickstart.md`.
+
+### Ciclo V1: Figtree y la base del acabado (R15 i, j y l)
+
+- [x] T049a [US2] Rojo: esqueleto de `GET /fuentes/figtree-latin-wght-normal.woff2` en `app/routers/fonts.py`. Pruebas en `tests/integration/test_catalog_look.py`:
+  - (a) la ruta responde `font/woff2`, sin sesión, con `Cache-Control: public, max-age=31536000, immutable`, y el contenido es un woff2 (empieza con `wOF2`);
+  - (b) `PUBLIC_PATHS` y `EXPECTED_PUBLIC` de `test_route_protection.py` la incluyen como ruta exacta (se actualizan las dos);
+  - (c) junto al woff2, `app/static/fuentes/OFL.txt` nombra la SIL Open Font License 1.1, y `ORIGEN.md` dice el paquete (`@fontsource-variable/figtree`), la versión (6.0.0), la URL de descarga y la fecha;
+  - (d) las páginas del cliente (catálogo, resumen, confirmación y enlace no válido) declaran el `@font-face` con esa dirección, `font-display: swap` y `font-family: Figtree, system-ui, sans-serif`;
+  - (e) las variables `--pf-` existen en claro y en oscuro (`prefers-color-scheme: dark`), y ninguna página del cliente tiene `<style>` fuera de `<head>`.
+
+  Fallo esperado: `NotImplementedError` y aserción.
+- [x] T049b [US2] ⛔ ALTO del rojo V1. Commit. Verde (el woff2 de `@fontsource-variable/figtree` 6.0.0, su `OFL.txt` y su `ORIGEN.md` en `app/static/fuentes/`). Commit. Mutaciones.
+  - **Hecho**: f1cb144 rojo (8 por aserción), 301cf04 verde (el woff2 del tarball del registro de npm, comprobado con `dist.integrity`; SHA-256 en `ORIGEN.md` y en la prueba). Sin mutaciones.
+
+### Ciclo V2: la tarjeta (R15 h y j)
+
+- [x] T049c [US2] Rojo. Pruebas en `tests/integration/test_catalog_look.py`:
+  - (a) la tarjeta es una cuadrícula con la foto de 104 px, redondeada en sus cuatro esquinas (16 px); el nombre en negrita y el precio en gris (las reglas existen sobre `.producto`);
+  - (b) con presentaciones de un solo tipo, «Elige el tamaño» (o «el sabor», «el peso», «el color», «la marca») y una fila por presentación con su valor sin el tipo y su precio; con tipos mezclados, «Elige una opción»;
+  - (c) «Agregar» lleva la clase del botón suave, con su texto en `var(--pf-agregar)` y su fondo en `var(--pf-suave)`; la prueba calcula el contraste de esos dos valores con la fórmula de WCAG 2.1, en claro y en oscuro, y exige 4,5 o más;
+  - (d) con cantidad, «−», la cantidad y «+» van dentro de `.cantidad`, que es la píldora guayaba;
+  - (e) los nombres accesibles de cada botón no cambian (FR-007);
+  - (f) RD-3: el guayaba solo va en lo que se toca y en la sección activa.
+
+  **Prueba existente que se propone cambiar** (se muestra antes de tocarla): `test_rd3_el_guayaba_solo_va_en_lo_que_se_toca_y_en_la_seccion_activa` agrega `.producto .cantidad` y `.entrega label:has(input:checked)` a su lista `TOUCHABLE`, porque los dos son lo que se toca (R15 j). Fallo esperado: aserción.
+- [x] T049d [US2] ⛔ ALTO del rojo V2. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: 5d7b55c rojo (4 por aserción; foto redondeada en sus cuatro esquinas y contraste de `--pf-agregar` por corrección del autor), aa435e2 R15, 972637e verde (`test_escenario_3` de la parte A ajustado con aprobación del autor). Sin mutaciones.
+
+### Ciclo V3: la fila de secciones fija (R15 h y k; RD-3)
+
+- [x] T049e [US2] Rojo. Pruebas en `tests/integration/test_catalog_look.py`:
+  - (a) `.saltos` tiene `position: sticky` y `top: 0`, y su lista se desplaza de lado (`overflow-x: auto`) sin pasar a varias líneas;
+  - (b) cada salto es una píldora de 44 px o más, y la activa sigue en guayaba con su regla `:target`/`:has()` de la parte B;
+  - (c) `.seccion` y `.producto` llevan `scroll-margin-top` mayor que la altura mínima de la fila.
+
+  Fallo esperado: aserción.
+- [x] T049f [US2] ⛔ ALTO del rojo V3. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: ab2f740 rojo (3 por aserción), 87dc43d verde. Comprobado a 360 × 740, en claro y oscuro, con `fastapi run` local: cada tarjeta queda completa entre la fila (56 px) y la barra (99 px). Sin mutaciones.
+
+### Ciclo V4: la barra, el resumen y la confirmación (R15 h; FR-022, FR-023, FR-024)
+
+- [x] T049g [US2] Rojo. Pruebas en `tests/integration/test_catalog_look.py`:
+  - (a) la barra: «Ver pedido (n)» y el total, en un solo botón principal grande;
+  - (b) el resumen: el total en grande; «Domicilio» y «Lo recojo» siguen siendo los radios de hoy, dentro de `.entrega`, y cada `label` es un botón grande de 44 px o más; la opción elegida, en guayaba; «Pedir cotización» abajo;
+  - (c) la confirmación con el mismo acabado y «Pedir algo más»;
+  - (d) sin cambios: FR-022 (5 toques, con y sin HTMX), FR-023 (un solo botón principal por pantalla), los 44 px de lo que se toca, y ningún `<script>` propio ni atributos `on*` en las tres pantallas.
+
+  Fallo esperado: aserción.
+- [x] T049h [US2] ⛔ ALTO del rojo V4. Commit. Verde. Commit. Mutaciones.
+  - **Hecho**: bef96d8 rojo (3 por aserción; con los detalles de la tarjeta vistos a 360 px), 2f3e19f verde, cb6c860 mutaciones de (c) y (d).
+
+### Ciclo F1: el registro de accesos con el formateador de uvicorn (principio VI; hallazgo del 2026-12-28)
+
+Con `fastapi run` (el Start Command de producción) y con `uvicorn`, cada línea del registro de accesos terminaba en «Logging error»: `CatalogPathFilter` dejaba `record.args` en None, y `uvicorn.logging.AccessFormatter` desempaca sus 5 argumentos. La ruta salía oculta, pero la línea se perdía. Viene de la parte A (A8, research R12).
+
+- [x] T049j Rojo, en `tests/unit/test_log_redaction.py`:
+  - (a) un registro de `uvicorn.access` con sus 5 argumentos (cliente, método, ruta con `/pedir/<token>`, versión y estado) pasa por el filtro y después por `AccessFormatter` con el formato de uvicorn, y la línea sale completa con `/pedir/***`, sin el token;
+  - (b) lo mismo con `/listo/<order_key>`;
+  - (c) un registro de `uvicorn.error` con argumentos sigue saliendo sin el token, con su formateador.
+
+  Fallo esperado: `TypeError: cannot unpack non-iterable NoneType object` en (a) y (b); (c) pasa desde el rojo y va a mutación.
+- [x] T049k ⛔ ALTO del rojo F1. Commit. Verde: si `record.args` es una tupla, ocultar las credenciales en cada argumento de texto y conservar la tupla; solo sin argumentos, reescribir `record.msg`. Comprobar con `fastapi run` local que el registro de accesos ya no da «Logging error». Commit. Mutaciones.
+  - **Hecho**: e9cc81a rojo (las 2 de accesos con el `TypeError` de producción), aec6bce verde (la tupla se conserva; una prueba nueva cubre la rama sin argumentos), bdf2101 mutaciones. Con `fastapi run` local, el registro de accesos escribe `"GET /pedir/***?s=1x1 HTTP/1.1" 200 OK`, sin «Logging error». Ninguna prueba anterior del filtro dependía de `args` en None.
+
+### Cierre de la parte C
+
+- [x] T049i Pytest con cobertura, ruff, ruff format --check y mypy; las pruebas de PostgreSQL contra PostgreSQL 18 local.
+  - Actualizar `contracts/catalog-pages.md`: rutas de fotos, la fuente y el acabado.
+  - Actualizar `quickstart.md` (pasos a mano):
+  - **Hecho** (2026-12-28): 1479 pasan y 16 se omiten (99,75 %); ruff, ruff format --check y mypy en verde; con PostgreSQL 18.7 local, 1495 pasan. Contratos, `quickstart.md` y `docs/despliegue.md` actualizados.
+
+  **Tabla de la parte C** (2026-12-28). «Manual» quiere decir que se verifica con
+  [quickstart.md](quickstart.md).
+
+  | Requisito | Prueba principal | Archivo |
+  |---|---|---|
+  | Historia 2, escenario 1 | `test_escenario_1_subir_la_foto_la_muestra_en_el_detalle`; `test_escenario_1_la_tarjeta_muestra_la_foto_con_el_nombre_como_texto_alternativo`; desde el celular: manual | `tests/integration/test_photo_pages.py`, `tests/integration/test_catalog_photos.py` |
+  | Historia 2, escenario 2 | `test_escenario_2_reemplazar_cambia_la_llave_y_la_anterior_ya_no_existe`, `test_reemplazar_actualiza_la_misma_fila`; `test_escenario_2_reemplazar_cambia_la_direccion_y_la_anterior_responde_404` | `tests/unit/test_photos.py`, `tests/integration/test_photo_pages.py` |
+  | Historia 2, escenario 3 | `test_escenario_3_un_archivo_rechazado_conserva_la_foto_anterior`; `test_escenario_3_un_archivo_invalido_responde_422_y_conserva_la_foto`, `test_sin_content_length_responde_413_sin_procesar_el_formulario`, `test_un_envio_de_mas_de_10_mb_y_el_margen_responde_413_sin_procesar_el_formulario`, `test_un_archivo_de_mas_de_10_mb_que_cabe_en_el_margen_responde_413`, `test_un_formulario_sin_el_archivo_responde_422` | `tests/unit/test_photos.py`, `tests/integration/test_photo_pages.py` |
+  | Historia 2, escenario 4 | `test_escenario_4_sin_foto_hay_una_imagen_generica_y_se_pide_igual`; `test_quitar_la_foto_vuelve_a_la_imagen_generica` | `tests/integration/test_catalog_photos.py`, `tests/integration/test_photo_pages.py` |
+  | Historia 2, escenario 5 | `test_escenario_5_la_foto_sale_derecha_y_sin_exif_ni_ubicacion_ni_icc`; con una foto real: manual | `tests/unit/test_photos.py` |
+  | Historia 2, escenario 6 y FR-018 | `test_escenario_6_la_foto_vive_en_la_base_y_otra_sesion_la_encuentra`; `test_una_foto_de_150_kb_se_guarda_en_bytea_y_vuelve_igual` (ADR 0008: las fotos viven en PostgreSQL) | `tests/unit/test_photos.py`, `tests/integration/test_migrations_postgres.py` |
+  | FR-015 (foto) | `test_el_formulario_permite_elegir_de_la_galeria_o_tomar_la_foto`, `test_quitar_foto_solo_aparece_con_foto`, `test_quitar_la_foto_la_borra_y_quitarla_otra_vez_no_falla` | `tests/integration/test_photo_pages.py`, `tests/unit/test_photos.py` |
+  | FR-016 | `test_un_producto_tiene_como_maximo_una_foto`; `test_fr016_las_presentaciones_comparten_la_foto_de_su_producto` | `tests/integration/test_migrations.py`, `tests/integration/test_catalog_photos.py` |
+  | FR-017 (tipos) | `test_un_png_con_nombre_jpg_se_acepta_por_su_contenido_y_sale_webp`, `test_lo_que_no_es_jpeg_png_ni_webp_se_rechaza`, `test_un_jpeg_cortado_se_rechaza_como_invalido`, `test_un_jpeg_en_cmyk_se_guarda_en_rgb`, `test_un_png_con_paleta_y_transparencia_se_guarda_en_rgba`, `test_de_una_animacion_se_guarda_un_webp_fijo_con_el_primer_cuadro` | `tests/unit/test_photos.py` |
+  | FR-017 (10 MB y 150 KB) | `test_un_archivo_de_mas_de_10_mb_se_rechaza_sin_abrirlo`, `test_10_mb_justos_no_son_demasiado_pesados`, `test_una_foto_que_no_cabe_a_la_primera_baja_por_pasos_hasta_150_kb`, `test_si_ningun_paso_cabe_se_rechaza` | `tests/unit/test_photos.py` |
+  | FR-017 (bombas y memoria) | `test_una_imagen_de_mas_de_40_megapixeles_se_rechaza_antes_de_leer_sus_pixeles`, `test_una_imagen_que_pillow_rechaza_al_abrirla_sale_como_demasiados_pixeles`, `test_un_jpeg_grande_se_decodifica_reducido_con_draft` | `tests/unit/test_photos.py` |
+  | FR-021 (fotos) | `test_fr021_no_se_sube_ni_se_quita_la_foto_de_un_producto_ajeno` (servicio y rutas), `test_fr021_la_llave_de_otro_negocio_responde_como_inexistente`, `test_fr021_una_llave_con_otro_negocio_o_inexistente_responde_404`, `test_una_llave_mal_formada_responde_404_sin_consultar_la_base`, `test_fr021_el_catalogo_de_un_enlace_solo_muestra_fotos_de_su_negocio`, `test_la_foto_no_puede_ser_de_un_producto_de_otro_negocio` y su versión en PostgreSQL | `tests/unit/test_photos.py`, `tests/integration/test_photo_pages.py`, `tests/integration/test_catalog_photos.py`, `tests/integration/test_migrations.py`, `tests/integration/test_migrations_postgres.py` |
+  | ADR 0008 (listar sin el contenido) | `test_las_llaves_del_catalogo_se_leen_sin_el_contenido`; `test_listar_el_catalogo_no_carga_el_contenido_de_las_fotos` | `tests/unit/test_photos.py`, `tests/integration/test_catalog_photos.py` |
+  | FR-007 (fotos) | `alt` y `aria-label` con el nombre en las pruebas de los escenarios 1 y 4; lector de pantalla: manual | `tests/integration/test_catalog_photos.py` |
+  | SC-006 | `test_sc006_con_30_fotos_el_html_es_liviano_y_solo_las_primeras_se_cargan_de_inmediato`; «Slow 4G» con el peso de las imágenes: manual | `tests/integration/test_catalog_photos.py` |
+  | RD-2 | `test_la_foto_se_ve_sin_sesion_con_sus_cabeceras`, `test_subir_y_quitar_la_foto_exigen_sesion`, `test_v1_la_fuente_es_una_ruta_publica_exacta`; `test_la_lista_de_prefijos_publicos_es_la_esperada`, `test_ninguna_ruta_de_gestion_empieza_con_un_prefijo_publico` | `tests/integration/test_photo_pages.py`, `tests/integration/test_catalog_look.py`, `tests/integration/test_route_protection.py` |
+  | Visual: Figtree | `test_v1_la_fuente_se_sirve_sin_sesion_como_woff2_inmutable`, `test_v1_junto_a_la_fuente_van_su_licencia_y_su_origen`, `test_v1_cada_pagina_del_cliente_declara_figtree_con_respaldo` | `tests/integration/test_catalog_look.py` |
+  | Visual: base y modo oscuro | `test_v1_las_variables_propias_existen_en_claro_y_en_oscuro`, `test_v1_los_estilos_viven_en_un_solo_lugar`; a la vista: manual | `tests/integration/test_catalog_look.py` |
+  | Visual: la tarjeta | `test_v2_la_tarjeta_es_una_cuadricula_con_la_foto_redondeada`, `test_v2_con_presentaciones_dice_que_elegir_y_una_fila_por_presentacion`, `test_v2_con_cantidad_el_contador_va_en_una_pildora_guayaba`, `test_v4_la_tarjeta_es_plana_con_precios_en_una_linea_y_botones_a_su_medida`; `test_escenario_3_cada_presentacion_tiene_su_precio_y_su_agregar` | `tests/integration/test_catalog_look.py`, `tests/integration/test_catalog_page.py` |
+  | Visual: contraste (R15 l) | `test_v2_agregar_es_un_boton_suave_con_contraste_suficiente` (WCAG 2.1, en claro y oscuro) | `tests/integration/test_catalog_look.py` |
+  | Visual: la fila de secciones | `test_v3_la_fila_de_secciones_queda_fija_arriba_y_se_desplaza_de_lado`, `test_v3_cada_salto_es_una_pildora_de_44_px_y_la_activa_sigue_en_guayaba`, `test_v3_secciones_y_tarjetas_no_quedan_debajo_de_la_fila`; a 360 px: manual | `tests/integration/test_catalog_look.py` |
+  | Visual: barra, resumen y confirmación | `test_v4_el_boton_principal_es_grande_y_dice_cuantos_lleva_y_el_total`, `test_v4_el_resumen_tiene_el_total_grande_y_la_entrega_en_dos_botones`, `test_v4_la_confirmacion_tiene_el_mismo_acabado`; comparar con el prototipo: manual | `tests/integration/test_catalog_look.py` |
+  | RD-3 | `test_rd3_el_guayaba_solo_va_en_lo_que_se_toca_y_en_la_seccion_activa` (con la píldora y la entrega elegida); `test_rd3_el_color_de_accion_es_guayaba_y_solo_en_lo_que_se_toca` | `tests/integration/test_catalog_sections.py`, `tests/integration/test_catalog_taps.py` |
+  | RD-1, FR-022 y FR-023 sin cambios | `test_v4_ninguna_pantalla_tiene_javascript_propio_ni_atributos_on`; `test_fr022_dos_productos_se_piden_en_5_toques`, `test_fr022_dos_productos_de_secciones_distintas_se_piden_en_5_toques`, `test_fr023_dos_pantallas_y_la_confirmacion_cada_una_con_un_boton_principal` | `tests/integration/test_catalog_look.py`, `tests/integration/test_catalog_taps.py`, `tests/integration/test_catalog_sections.py` |
+  | Principio VI (registro de accesos, F1) | `test_el_formateador_de_accesos_de_uvicorn_escribe_la_linea_completa_sin_credenciales`, `test_el_formateador_de_errores_de_uvicorn_sigue_ocultando_el_token`, `test_un_registro_sin_argumentos_tambien_oculta_el_token`; en Render: manual (`docs/despliegue.md`) | `tests/unit/test_log_redaction.py` |
+    - subir una foto desde el celular, cambiarla y quitarla;
+    - el catálogo a 360 px en claro y oscuro;
+    - las tildes con Figtree;
+    - SC-006 con «Slow 4G»;
+    - comparar con el prototipo.
+  - Actualizar `docs/despliegue.md`: la migración, sus consultas de verificación y su reversión.
+  - La tabla de requisito, prueba y archivo de la historia 2, FR-015 a FR-018, SC-006 y lo visual.
+  - `git push -u origin feature/PED-118-catalogo-fotos`. El PR lo abre el autor, con la rama de respaldo de Neon creada antes de fusionar.
 
 ---
 
@@ -422,6 +608,7 @@ toque. Pedir sigue tomando 5 toques: el salto es opcional (FR-022).
 
 - Parte A: A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → cierre. A5 solo depende de A1 y podría ir antes de A2, pero se mantiene en serie por los altos.
 - La parte B necesita la A fusionada. La parte C necesita la A, y conviene que vaya después de la B para que el catálogo agrupado ya exista.
+- Parte C: C1 → C2 → C3 → C4 → C5 → V1 → V2 → V3 → V4 → cierre. C2 no depende de C1, pero se mantiene en serie por los altos.
 
 ## Estrategia
 

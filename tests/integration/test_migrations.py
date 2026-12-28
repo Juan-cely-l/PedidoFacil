@@ -13,7 +13,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import Connection, TextClause, inspect, text
+from sqlalchemy import Connection, LargeBinary, TextClause, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import SQLModel
 
@@ -882,4 +882,98 @@ def test_downgrade_de_la_parte_b_borra_las_secciones_y_conserva_los_productos(
     inspector = inspect(connection)
     assert "catalog_section" not in inspector.get_table_names()
     assert "section_id" not in {column["name"] for column in inspector.get_columns("product")}
+    assert connection.execute(text("SELECT name FROM product")).scalars().all() == ["Café"]
+
+
+# PED-118, parte C, ciclo C1 (research R14, data-model parte C): la foto de cada producto.
+
+SECTIONS_REVISION = "6961773b42b3"
+PRODUCT_PHOTO_COLUMNS = {
+    "id",
+    "business_id",
+    "product_id",
+    "photo_key",
+    "media_type",
+    "content",
+    "updated_at",
+}
+INSERT_PHOTO = text(
+    "INSERT INTO product_photo (business_id, product_id, photo_key, media_type, content, "
+    "updated_at) VALUES (:business_id, :product_id, :photo_key, 'image/webp', :content, "
+    "'2026-12-26 10:00:00')"
+)
+
+
+def _require_photos(connection: Connection) -> None:
+    assert "product_photo" in inspect(connection).get_table_names(), "falta la migración"
+
+
+def _insert_photo(
+    connection: Connection, business_id: int, product_id: int, photo_key: str
+) -> None:
+    connection.execute(
+        INSERT_PHOTO,
+        {
+            "business_id": business_id,
+            "product_id": product_id,
+            "photo_key": photo_key,
+            "content": b"RIFF",
+        },
+    )
+
+
+def test_la_migracion_crea_la_tabla_de_fotos(connection: Connection) -> None:
+    inspector = inspect(connection)
+
+    _require_photos(connection)
+    columns = {column["name"]: column for column in inspector.get_columns("product_photo")}
+    assert set(columns) == PRODUCT_PHOTO_COLUMNS
+    assert isinstance(columns["content"]["type"], LargeBinary)
+    assert not any(column["nullable"] for name, column in columns.items() if name != "id")
+    uniques = {
+        u["name"]: u["column_names"] for u in inspector.get_unique_constraints("product_photo")
+    }
+    assert uniques["uq_product_photo_product"] == ["product_id", "business_id"]
+    assert uniques["uq_product_photo_key"] == ["photo_key"]
+    keys = {fk["name"]: fk for fk in inspector.get_foreign_keys("product_photo")}
+    assert keys["fk_product_photo_product"]["constrained_columns"] == ["product_id", "business_id"]
+    assert keys["fk_product_photo_product"]["referred_table"] == "product"
+    assert keys["fk_product_photo_product"]["referred_columns"] == ["id", "business_id"]
+    assert keys["fk_product_photo_business"]["referred_table"] == "business"
+
+
+def test_un_producto_tiene_como_maximo_una_foto(fk_connection: Connection) -> None:
+    _require_photos(fk_connection)
+    _insert_photo(fk_connection, 1, 1, "a" * 22)
+
+    with pytest.raises(IntegrityError):
+        _insert_photo(fk_connection, 1, 1, "b" * 22)
+
+
+def test_dos_fotos_no_comparten_la_llave(fk_connection: Connection) -> None:
+    _require_photos(fk_connection)
+    _insert_photo(fk_connection, 1, 1, "a" * 22)
+
+    with pytest.raises(IntegrityError):
+        _insert_photo(fk_connection, 2, 2, "a" * 22)
+
+
+def test_la_foto_no_puede_ser_de_un_producto_de_otro_negocio(fk_connection: Connection) -> None:
+    _require_photos(fk_connection)
+
+    _insert_photo(fk_connection, 2, 2, "a" * 22)  # el producto 2 es del negocio 2: se admite
+    with pytest.raises(IntegrityError):
+        _insert_photo(fk_connection, 2, 1, "b" * 22)  # el producto 1 es del negocio 1
+
+
+def test_downgrade_de_la_parte_c_borra_las_fotos_y_conserva_los_productos(
+    alembic_config: Config, connection: Connection
+) -> None:
+    _require_photos(connection)
+    _insert_coffee(connection)
+    _insert_photo(connection, 1, 1, "a" * 22)
+
+    command.downgrade(alembic_config, SECTIONS_REVISION)
+
+    assert "product_photo" not in inspect(connection).get_table_names()
     assert connection.execute(text("SELECT name FROM product")).scalars().all() == ["Café"]

@@ -2,7 +2,9 @@
 
 ## Estado
 
-Propuesto, 2026-12-23. Registrado en PED-118.
+Aceptado, 2026-12-26 (propuesto el 2026-12-23). Registrado en PED-118. La dirección pública
+de una foto quedó `/fotos/{negocio}/{llave}`, y se busca por las dos (research R14 de
+`specs/007-catalogo-con-fotos`).
 
 ## Contexto
 

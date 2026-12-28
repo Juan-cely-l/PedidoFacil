@@ -1,4 +1,4 @@
-# Contrato: páginas públicas del catálogo y envío por canal (partes A y B)
+# Contrato: páginas públicas del catálogo y envío por canal (partes A, B y C)
 
 `app/routers/catalog_page.py` muestra y recibe. No calcula precios, no numera y no lee
 repositorios (prueba de arquitectura, [research](../research.md) R3). Todas las rutas quedan bajo
@@ -97,3 +97,53 @@ disponible con sección, `groups` queda vacío y la página es una sola lista, s
   `#p-{id}` a la que vuelve la redirección sin HTMX. Sin JavaScript; con HTMX, el primer toque
   pierde la marca porque `hx-push-url` quita el ancla (aceptado en R13).
 - La respuesta de HTMX a un toque no cambia: la tarjeta y la barra, sin títulos ni saltos.
+
+## Parte C: fotos y acabado visual
+
+### Rutas
+
+Ver una foto y la fuente son públicas (RD-2). Subir y quitar viven en `/productos/…` y exigen la
+sesión del dueño. Los mensajes llevan `role="alert"`, ícono y texto (RD-4).
+
+| Método y ruta | Responde |
+|---|---|
+| `GET /fotos/{business_id:int}/{photo_key}` | Pública, bajo el prefijo `/fotos/`. Se busca por negocio y llave. 200 con `image/webp`, `Cache-Control: public, max-age=31536000, immutable` y `X-Content-Type-Options: nosniff`. Una llave con otro negocio, inexistente o mal formada (distinta de `[A-Za-z0-9_-]{22}`): 404; la mal formada, sin consultar la base |
+| `POST /productos/{product_id}/foto` (multipart, campo `photo`) | Antes de procesar el formulario: sin `Content-Length` o con más de 10 016 384 bytes, 413. Después: un archivo de más de 10 000 000 bytes, 413; sin el campo `photo`, un tipo que no es JPEG, PNG ni WebP o un archivo dañado, 422; más de 40 megapíxeles, 422. Si sale bien, 303 al detalle. Un producto de otro negocio: 404. Lo rechazado conserva la foto anterior |
+| `POST /productos/{product_id}/foto/eliminar` | Quita la foto (no falla si no hay): 303 al detalle. Un producto de otro negocio: 404 |
+| `GET /fuentes/figtree-latin-wght-normal.woff2` | Pública, ruta exacta en `PUBLIC_PATHS`. 200 con `font/woff2` y `Cache-Control` inmutable |
+
+**La foto guardada** (research R14 c): un WebP de 150 000 bytes o menos y lado mayor de 800 px como
+máximo, derecho según el EXIF y sin `exif`, `icc_profile` ni `xmp`. Reemplazar actualiza la misma
+fila con una llave nueva, así que la dirección anterior responde 404.
+
+**El detalle del producto**: la foto (o «Sin foto»), el formulario `multipart/form-data` con
+`accept="image/jpeg,image/png,image/webp"`, `required` y sin `capture`, y «Quitar foto» solo si
+hay foto.
+
+### La tarjeta del catálogo
+
+- **La foto**: `<img class="foto" src="/fotos/{negocio}/{llave}" alt="{nombre}" width="104"
+  height="104" decoding="async">`, con `loading="lazy"` desde la quinta tarjeta. Sin foto, un
+  `<svg class="foto" role="img" aria-label="{nombre}">` gris. Las presentaciones usan la foto de su
+  producto. Listar el catálogo lee solo `product_id` y `photo_key`, nunca `content`.
+- **Sin presentaciones**: el nombre, el precio (`.precio`) y «Agregar» (`.agregar`).
+- **Con presentaciones**: «Elige el tamaño», o el texto de su tipo, y una fila (`.opcion`) por
+  presentación, con su valor y su precio. Con tipos mezclados, «Elige una opción», y cada fila
+  dice su tipo.
+- **Con cantidad**: «−», la cantidad y «+» en `.cantidad`, y «Quitar» al lado.
+- **Nombres accesibles**: no cambian («Agregar Torta de chocolate — Tamaño: Mediana»).
+- **La respuesta de HTMX a un toque**: sigue siendo la tarjeta y la barra.
+
+### El acabado
+
+- **Dónde vive**: un solo `<style>`, en `catalog_page/layout.html`, sobre Pico.css.
+- **Las variables**: `--pf-superficie`, `--pf-texto`, `--pf-gris`, `--pf-linea`, `--pf-suave` y
+  `--pf-agregar`, en claro y en oscuro. Los contrastes están en research R15 (l).
+- **Dónde va el guayaba**: solo en lo que se toca (botones, `[role="button"]`, radios, la píldora
+  `.producto .cantidad` y la opción de entrega elegida) y en el salto de la sección activa.
+- **La fila de secciones**: fija arriba, en una línea que se desplaza de lado. Secciones y
+  tarjetas llevan `scroll-margin-top: 5rem`.
+- **La barra**: el botón principal grande (52 px).
+- **El resumen**: el total en `.total`. «Domicilio» y «Lo recojo» son dos `label` grandes dentro
+  de `.entrega`, y siguen siendo los radios `delivery_mode`.
+- **JavaScript**: ninguno propio, y ningún atributo `on*`.

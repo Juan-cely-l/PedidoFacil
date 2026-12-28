@@ -14,6 +14,27 @@
           integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
           crossorigin="anonymous"></script>
   <style>
+    @font-face {
+      /* Figtree variable, servida por la propia aplicación (research R15 i). */
+      font-family: Figtree;
+      src: url("/fuentes/figtree-latin-wght-normal.woff2") format("woff2");
+      font-weight: 300 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      /* El acabado de la página del cliente (research R15 j y l), encima de Pico. */
+      --pf-superficie: #ffffff; --pf-texto: #241a17; --pf-gris: #6b5b56;
+      --pf-linea: #eadfdb; --pf-suave: #fdeaee;
+      --pico-font-family: Figtree, system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --pf-superficie: #13171f; --pf-texto: #ffffff; --pf-gris: #bfaea8;
+        --pf-linea: #3b302c; --pf-suave: #3d1a22;
+      }
+    }
+    body { font-family: Figtree, system-ui, sans-serif; }
     button, [role="button"], input[type="radio"] {
       /* RD-3: guayaba solo en lo que se toca y en la sección activa; el resto queda con los
          tonos neutros de Pico. Texto blanco encima: contraste 5,9 (5,1 en modo oscuro). El
@@ -22,12 +43,15 @@
       --pico-primary-border: #c4183c; --pico-primary-hover: #c4183c;
       --pico-primary-hover-background: #c4183c; --pico-primary-hover-border: #c4183c;
       --pico-primary-inverse: #fff;
+      --pf-agregar: #c4183c;
     }
     @media (prefers-color-scheme: dark) {
       button, [role="button"], input[type="radio"] {
         --pico-primary: #cf2c4e; --pico-primary-background: #cf2c4e;
         --pico-primary-border: #cf2c4e; --pico-primary-hover: #cf2c4e;
         --pico-primary-hover-background: #cf2c4e; --pico-primary-hover-border: #cf2c4e;
+        /* Sobre el fondo suave oscuro, #cf2c4e da 3,01; este, 9,11 (research R15 l). */
+        --pf-agregar: #ffb3c2;
       }
     }
     /* FR-007: botones cómodos para el dedo. */
@@ -35,10 +59,52 @@
     /* La barra con el único botón principal queda siempre abajo (FR-023). */
     .barra { position: sticky; bottom: 0; padding: .75rem 0;
              background: var(--pico-background-color); border-top: 1px solid var(--pico-muted-border-color); }
-    .barra [data-principal] { display: flex; justify-content: space-between; width: 100%; margin: 0; }
-    .producto .opcion { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-    .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; }
-    .producto button { margin: 0; }
+    .barra [data-principal] {
+      /* El botón grande del prototipo (research R15 h). */
+      display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0;
+      min-height: 52px; border-radius: 13px; font-size: 1.05rem; font-weight: 800;
+    }
+    .producto {
+      /* La tarjeta del prototipo (research R15 h): la foto a la izquierda y los datos al lado. */
+      display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: .5rem 1rem;
+      align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--pf-linea);
+      margin: 0; border-radius: 0; box-shadow: none; background: transparent;
+    }
+    .producto .foto { display: block; width: 104px; height: 104px; border-radius: 16px; object-fit: cover; }
+    .producto h3 { margin: 0; font-size: 1.05rem; line-height: 1.2; font-weight: 800; }
+    .producto .precio { color: var(--pf-gris); white-space: nowrap; }
+    .producto p { margin: .125rem 0 .5rem; }
+    .producto .elige { color: var(--pf-gris); margin-bottom: 0; }
+    .producto .opcion {
+      grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center;
+      gap: .5rem; padding-left: .5rem;
+    }
+    .producto .controles { display: inline-flex; align-items: center; gap: .5rem; }
+    .agregar { background: var(--pf-suave); color: var(--pf-agregar); border: 0; font-weight: 800; }
+    .producto .cantidad { display: inline-flex; align-items: center; gap: .25rem; border-radius: 12px; background: #c4183c; color: #fff; }
+    @media (prefers-color-scheme: dark) {
+      .producto .cantidad { background: #cf2c4e; }
+    }
+    .cantidad span { min-width: 1.5rem; text-align: center; font-weight: 800; }
+    .producto button { margin: 0; width: auto; padding-inline: 1.25rem; }
+    /* El resumen. FR-024: la dirección y el día solo aparecen al elegir cómo recibirlo, sin JS. */
+    #entrega-datos { display: none; }
+    #pedido:has(input[name="delivery_mode"]:checked) #entrega-datos { display: block; }
+    .resumen-linea { display: flex; justify-content: space-between; gap: .5rem; }
+    .total { font-size: 1.5rem; font-weight: 800; padding: .75rem 0; }
+    .entrega { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; border: 0; padding: 0; }
+    .entrega legend, .entrega small { grid-column: 1 / -1; }
+    .entrega label {
+      /* «Domicilio» y «Lo recojo» como dos botones grandes; siguen siendo radios (FR-024). */
+      display: flex; align-items: center; justify-content: center; gap: .5rem; margin: 0;
+      min-height: 52px; border: 2px solid var(--pf-linea); border-radius: 13px; font-weight: 600;
+    }
+    .entrega label:has(input:checked) { border-color: #c4183c; background: var(--pf-suave); }
+    @media (prefers-color-scheme: dark) {
+      .entrega label:has(input:checked) { border-color: #cf2c4e; }
+    }
+    /* La confirmación: el mismo texto que llegó al chat (SC-004). */
+    .resumen { white-space: pre-line; }
     {% block styles %}{% endblock %}
   </style>
 </head>

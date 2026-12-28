@@ -36,12 +36,15 @@ PUBLIC_PATHS = frozenset(
         "/auth/google/callback",
         # Telegram no tiene sesión: el webhook lo protege su token secreto (principio VI).
         "/telegram/webhook",
+        # PED-118, parte C (research R15 i): la fuente de la página del cliente, una ruta exacta.
+        "/fuentes/figtree-latin-wght-normal.woff2",
     }
 )
 
 
 # Prefijos abiertos (PED-118, research R8): el token del enlace protege lo que hay debajo.
-PUBLIC_PREFIXES: tuple[str, ...] = ("/pedir/",)
+# Parte C (research R14 e, RD-2): ver una foto es público; subirla y quitarla, no.
+PUBLIC_PREFIXES: tuple[str, ...] = ("/pedir/", "/fotos/")
 
 
 class LoginRequired(Exception):  # noqa: N818  (nombre del dominio: «hace falta iniciar sesión»)

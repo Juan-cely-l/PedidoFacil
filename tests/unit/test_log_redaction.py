@@ -106,3 +106,83 @@ def test_el_filtro_nunca_descarta_un_registro() -> None:
 
     assert CatalogPathFilter().filter(record) is True
     assert TOKEN not in record.getMessage()
+
+
+# PED-118, parte C, ciclo F1: el filtro y el formateador real de uvicorn juntos.
+#
+# Con `fastapi run` y con `uvicorn`, el registro de accesos usa `uvicorn.logging.AccessFormatter`,
+# que desempaca los 5 argumentos del registro (cliente, método, ruta, versión y estado). Si el
+# filtro deja `record.args` en None, el formateador falla y la línea se pierde («Logging error»).
+
+ACCESS_FMT = '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s'
+CLIENT = "203.0.113.7:51234"
+
+
+def _access_record(path: str) -> logging.LogRecord:
+    return logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        ACCESS_FORMAT,
+        (CLIENT, "GET", path, "1.1", 200),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        pytest.param(f"/pedir/{TOKEN}?s=7x2", "/pedir/***?s=7x2", id="token"),
+        pytest.param(f"/pedir/{TOKEN}/listo/{ORDER_KEY}", "/pedir/***/listo/***", id="llave"),
+    ],
+)
+def test_el_formateador_de_accesos_de_uvicorn_escribe_la_linea_completa_sin_credenciales(
+    path: str, expected: str
+) -> None:
+    from uvicorn.logging import AccessFormatter  # noqa: PLC0415  (el de uvicorn, como en Render)
+
+    record = _access_record(path)
+
+    assert CatalogPathFilter().filter(record) is True
+    line = AccessFormatter(fmt=ACCESS_FMT, use_colors=False).format(record)
+
+    assert line.endswith(f'{CLIENT} - "GET {expected} HTTP/1.1" 200 OK')
+    assert TOKEN not in line
+    assert ORDER_KEY not in line
+
+
+def test_el_formateador_de_errores_de_uvicorn_sigue_ocultando_el_token() -> None:
+    """Pasaba desde el rojo. Sensibilidad verificada por mutación el 2026-12-28: con el filtro sin
+    ocultar los argumentos de la tupla, falla con `assert False` (la línea trae el token)."""
+    from uvicorn.logging import DefaultFormatter  # noqa: PLC0415
+
+    record = logging.LogRecord(
+        "uvicorn.error",
+        logging.ERROR,
+        __file__,
+        1,
+        "Exception in ASGI application %s",
+        (f"/pedir/{TOKEN}/pedido",),
+        None,
+    )
+
+    assert CatalogPathFilter().filter(record) is True
+    line = DefaultFormatter(fmt="%(levelprefix)s %(message)s", use_colors=False).format(record)
+
+    assert line.endswith("Exception in ASGI application /pedir/***/pedido")
+    assert TOKEN not in line
+
+
+def test_un_registro_sin_argumentos_tambien_oculta_el_token() -> None:
+    """La rama sin argumentos del filtro (ciclo F1): el mensaje mismo trae la ruta.
+
+    Pasaba al escribirla, después del verde. Sensibilidad verificada por mutación el 2026-12-28:
+    sin ocultar el mensaje, falla con `assert 'falló /pedir...TTTTTT/pedido' == ...`.
+    """
+    record = logging.LogRecord(
+        "uvicorn.error", logging.ERROR, __file__, 1, f"falló /pedir/{TOKEN}/pedido", None, None
+    )
+
+    assert CatalogPathFilter().filter(record) is True
+    assert record.getMessage() == "falló /pedir/***/pedido"

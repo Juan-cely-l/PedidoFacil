@@ -334,6 +334,9 @@ def test_una_operacion_invalida_no_cambia_la_seleccion(
 def test_escenario_3_cada_presentacion_tiene_su_precio_y_su_agregar(
     public: TestClient, token: str, ref: ReferenceCatalog
 ) -> None:
+    """Desde la parte C (research R15 h, aprobado por el autor el 2026-12-27), la tarjeta dice
+    «Elige el tamaño» una vez y cada fila solo su valor, como el prototipo. Los nombres accesibles
+    siguen llevando el tipo."""
     card = _page(public, token).by_id(f"p-{ref.torta_id}")
 
     assert {b.name() for b in card.buttons() if b.name().startswith("Agregar")} == {
@@ -342,10 +345,9 @@ def test_escenario_3_cada_presentacion_tiene_su_precio_y_su_agregar(
     }
     assert "Agregar Torta de chocolate" not in card.button_names()
     text = card.text()
-    assert "Tamaño: Mediana" in text
-    assert "$ 45.000" in text
-    assert "Tamaño: Grande" in text
-    assert "$ 60.000" in text
+    assert "Elige el tamaño" in text
+    assert "Mediana $ 45.000" in text
+    assert "Grande $ 60.000" in text
 
 
 def test_escenario_3_agregar_una_presentacion_la_elige_y_deja_la_otra_disponible(

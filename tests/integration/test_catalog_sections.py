@@ -43,7 +43,16 @@ from tests.integration.test_catalog_taps import (
     _rules,
 )
 
-TOUCHABLE = {"button", '[role="button"]', 'input[type="radio"]'}
+TOUCHABLE = {
+    "button",
+    '[role="button"]',
+    'input[type="radio"]',
+    # Parte C, V2 (research R15 j, aprobado por el autor el 2026-12-26): la píldora del contador
+    # envuelve los botones de restar y sumar, y la opción de entrega elegida es su `label`. Las
+    # dos son lo que se toca.
+    ".producto .cantidad",
+    ".entrega label:has(input:checked)",
+}
 
 
 @pytest.fixture
