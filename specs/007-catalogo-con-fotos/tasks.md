@@ -534,6 +534,18 @@ fotos reales.
   Fallo esperado: aserción.
 - [ ] T049h [US2] ⛔ ALTO del rojo V4. Commit. Verde. Commit. Mutaciones.
 
+### Ciclo F1: el registro de accesos con el formateador de uvicorn (principio VI; hallazgo del 2026-12-28)
+
+Con `fastapi run` (el Start Command de producción) y con `uvicorn`, cada línea del registro de accesos terminaba en «Logging error»: `CatalogPathFilter` dejaba `record.args` en None, y `uvicorn.logging.AccessFormatter` desempaca sus 5 argumentos. La ruta salía oculta, pero la línea se perdía. Viene de la parte A (A8, research R12).
+
+- [ ] T049j Rojo, en `tests/unit/test_log_redaction.py`:
+  - (a) un registro de `uvicorn.access` con sus 5 argumentos (cliente, método, ruta con `/pedir/<token>`, versión y estado) pasa por el filtro y después por `AccessFormatter` con el formato de uvicorn, y la línea sale completa con `/pedir/***`, sin el token;
+  - (b) lo mismo con `/listo/<order_key>`;
+  - (c) un registro de `uvicorn.error` con argumentos sigue saliendo sin el token, con su formateador.
+
+  Fallo esperado: `TypeError: cannot unpack non-iterable NoneType object` en (a) y (b); (c) pasa desde el rojo y va a mutación.
+- [ ] T049k ⛔ ALTO del rojo F1. Commit. Verde: si `record.args` es una tupla, ocultar las credenciales en cada argumento de texto y conservar la tupla; solo sin argumentos, reescribir `record.msg`. Comprobar con `fastapi run` local que el registro de accesos ya no da «Logging error». Commit. Mutaciones.
+
 ### Cierre de la parte C
 
 - [ ] T049i Pytest con cobertura, ruff, ruff format --check y mypy; las pruebas de PostgreSQL contra PostgreSQL 18 local.
