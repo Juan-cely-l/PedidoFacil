@@ -100,6 +100,10 @@ cotización y borrarlos al confirmar, o a los 30 días si nunca se confirma. As�
 necesario. Alternativa: no guardarlo y avisar solo si el enlace sigue vigente, aunque eso falla en
 cuanto el dueño tarda un día.
 
+Cómo se aplica (FR-009 y D5): «al confirmar» quiere decir en cuanto se guarda el resultado del
+envío, que ocurre justo después de confirmar, porque el chat hace falta para enviar. Si el autor
+acepta D5, el usuario del cliente se conserva hasta los 30 días; el chat no.
+
 **D2. Pedidos que llegan por texto libre.** Las cotizaciones con `origin=mensaje` también saben de
 qué chat llegaron cuando se crean. Propuesta, ya escrita en FR-004: guardarles el chat igual que en
 D1, para que el aviso funcione con los dos orígenes.
