@@ -101,27 +101,27 @@ necesario. Alternativa: no guardarlo y avisar solo si el enlace sigue vigente, a
 cuanto el dueño tarda un día.
 
 Cómo se aplica (FR-009 y D5): «al confirmar» quiere decir en cuanto se guarda el resultado del
-envío, que ocurre justo después de confirmar, porque el chat hace falta para enviar. Si el autor
-acepta D5, el usuario del cliente se conserva hasta los 30 días; el chat no.
+envío, que ocurre justo después de confirmar, porque el chat hace falta para enviar. Como el autor
+aceptó D5, el usuario del cliente se conserva hasta los 30 días; el chat no.
 
-**D2. Pedidos que llegan por texto libre.** Las cotizaciones con `origin=mensaje` también saben de
+**D2. Pedidos que llegan por texto libre. APROBADA por el autor el 2026-12-30.** Las cotizaciones con `origin=mensaje` también saben de
 qué chat llegaron cuando se crean. Propuesta, ya escrita en FR-004: guardarles el chat igual que en
 D1, para que el aviso funcione con los dos orígenes.
 
-**D3. ¿Cancelar o rechazar?** Fuera de alcance por ahora. Propuesta: una historia aparte si hace
+**D3. ¿Cancelar o rechazar? Fuera de alcance (aprobado el 2026-12-30).** Fuera de alcance por ahora. Propuesta: una historia aparte si hace
 falta («No podemos hacer tu pedido»).
 
-**D4. WhatsApp.** Fuera de alcance: el canal no existe. Cuando exista, un aviso después de 24 horas
+**D4. WhatsApp. Fuera de alcance (aprobado el 2026-12-30).** Fuera de alcance: el canal no existe. Cuando exista, un aviso después de 24 horas
 necesitará una plantilla «utility» aprobada y pagada (ver la fuente arriba). Esto va al ADR 0006 y
 a la historia del canal.
 
-**D5. Hasta cuándo se conserva el usuario del cliente.** Para que la página muestre el `@usuario`
+**D5. Hasta cuándo se conserva el usuario del cliente. APROBADA la propuesta el 2026-12-30.** Para que la página muestre el `@usuario`
 cuando el aviso falla (escenario 3) o queda `pendiente`, ese dato no puede borrarse al confirmar.
 Propuesta: borrar el chat (`chat_ref`) en cuanto se conoce el resultado del envío, y conservar solo
 el usuario durante los mismos 30 días. Alternativa: borrarlo todo al confirmar y no mostrar el
 usuario.
 
-**D6. Si no hay actividad, la limpieza espera.** La app no tiene tareas programadas (Render, plan
+**D6. Si no hay actividad, la limpieza espera. APROBADA la propuesta el 2026-12-30.** La app no tiene tareas programadas (Render, plan
 gratuito). Con la limpieza de FR-009, si nadie usa la app, los datos de más de 30 días se borran en
 la siguiente actividad, no justo el día 30. Propuesta: aceptarlo, porque mientras nadie usa la app
 tampoco nadie lee esos datos. Alternativa: un job programado de GitHub Actions que llame a un
