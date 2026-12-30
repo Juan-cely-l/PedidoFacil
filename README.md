@@ -15,7 +15,7 @@ Nació como proyecto final de Ingeniería de Software y sigue en desarrollo. Se 
 **Para el dueño, en la web:**
 - Entra con su cuenta de Google.
 - Administra el catálogo: productos, variantes con su precio, secciones y una foto por producto.
-- Recibe por Telegram el aviso de cada cotización, con el enlace para revisarla y el @usuario del cliente, si tiene.
+- Si configuró su chat (`OWNER_TELEGRAM_CHAT_ID`), recibe por Telegram el aviso de cada cotización, con el enlace para revisarla y el @usuario del cliente, si tiene.
 - Revisa y corrige las líneas y los datos de entrega, o crea una cotización pegando el mensaje de un cliente.
 
 **La IA nunca fija precios ni calcula totales.** Identifica productos, variantes y cantidades; el código toma los precios del catálogo y hace las cuentas. Si la IA falla, el mensaje queda guardado para completarlo a mano, y el catálogo sigue funcionando porque no la usa.
@@ -84,9 +84,10 @@ Las variables del bot de Telegram son opcionales: sin ellas, el bot queda apagad
 
 ### Login con Google en local
 
-La gestión (productos, secciones y cotizaciones) exige la sesión del dueño. Sin ella, cualquier ruta redirige a `/login`. El dueño entra con su cuenta de Google, y la app no guarda contraseñas.
+La gestión (productos, secciones y cotizaciones) exige la sesión del dueño. Sin ella, toda ruta redirige a `/login`, salvo las de la lista de abajo. El dueño entra con su cuenta de Google, y la app no guarda contraseñas.
 
 Quedan abiertas solo estas rutas:
+- `/docs`, `/redoc` y `/openapi.json`, que no existen en producción;
 - `/health`, `/health/live` y las del propio login;
 - `/pedir/…`, la página del catálogo para el cliente, que protege el token del enlace;
 - `/fotos/…` y la fuente de esa página;
