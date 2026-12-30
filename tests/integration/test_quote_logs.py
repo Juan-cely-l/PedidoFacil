@@ -29,6 +29,7 @@ from tests.doubles import (
     raising_model,
     seed_reference_catalog,
     slow_model,
+    slow_raising_model,
 )
 
 MESSAGE = "MENSAJE-CENTINELA dos cafes para DIRECCION-CENTINELA"
@@ -55,6 +56,13 @@ def _http_error(status_code: int) -> ScriptedModel:
     return raising_model(ModelHTTPError(status_code, "modelo-falso", body={"eco": MESSAGE}))
 
 
+def _slow_http_error(status_code: int) -> ScriptedModel:
+    """El mismo error HTTP de `_http_error`, pero después de 0,3 s (PED-121): en la CI, la primera
+    corrida del agente tardó 318 ms y el tiempo de espera de 0,2 s ganó la carrera."""
+    error = ModelHTTPError(status_code, "modelo-falso", body={"eco": MESSAGE})
+    return slow_raising_model(0.3, error)
+
+
 def _invalid_output() -> ScriptedModel:
     line = {**line_payload(1, None, 1, MESSAGE), "price": MESSAGE}
     return extraction_model({**EMPTY_EXTRACTION, "lines": [line]})
@@ -69,6 +77,7 @@ Failure = tuple[Callable[[], ScriptedModel | FallbackModel], str, str]
 FAILURES: dict[str, Failure] = {
     "tiempo_agotado": (lambda: slow_model(1), "timeout", "TimeoutError"),
     "error_503": (lambda: _http_error(503), "provider_error", "ModelHTTPError"),
+    "error_503_lento": (lambda: _slow_http_error(503), "provider_error", "ModelHTTPError"),
     "fallan_los_dos": (_both_fail, "provider_error", "FallbackExceptionGroup"),
     "salida_invalida": (_invalid_output, "invalid_output", "UnexpectedModelBehavior"),
 }

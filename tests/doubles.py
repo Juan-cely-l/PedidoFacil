@@ -187,6 +187,19 @@ def raising_model(error: BaseException) -> ScriptedModel:
     return ScriptedModel(respond)
 
 
+def slow_raising_model(seconds: float, error: BaseException) -> ScriptedModel:
+    """Modelo que tarda `seconds` y después lanza `error`: un proveedor lento que termina fallando.
+
+    Sirve para separar el tiempo agotado de un error del proveedor que llega tarde (PED-121).
+    """
+
+    async def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        await asyncio.sleep(seconds)
+        raise error
+
+    return ScriptedModel(respond)
+
+
 def failing_model(status_code: int = 503) -> ScriptedModel:
     """Modelo que responde con un error HTTP del proveedor (saturación, cuota…)."""
 
