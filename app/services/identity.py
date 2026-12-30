@@ -12,12 +12,13 @@ from typing import Any, Protocol, cast
 
 import httpx2
 
-# authlib no publica tipos (sin py.typed): su uso queda aislado en este módulo.
-from authlib.integrations.base_client import (  # type: ignore[import-untyped]
+# authlib publica sus tipos desde la 1.10 (py.typed); su uso sigue aislado en este módulo.
+from authlib.integrations.base_client import (
+    InvalidIDTokenError,
     MismatchingStateError,
     OAuthError,
 )
-from authlib.integrations.starlette_client import OAuth  # type: ignore[import-untyped]
+from authlib.integrations.starlette_client import OAuth
 from fastapi import Request
 from joserfc.errors import JoseError
 from starlette.responses import Response
@@ -86,15 +87,24 @@ class GoogleIdentityProvider:
         return cast(Response, await self._client.authorize_redirect(request, redirect_uri))
 
     async def complete_login(self, request: Request) -> VerifiedIdentity:
-        """Valida state, id_token (firma, emisor, destinatario, expiración) y nonce."""
+        """Valida state, id_token (firma, emisor, destinatario, expiración) y nonce.
+
+        Un id_token inválido se registra como `id_token_invalido`: authlib 1.10 lo envuelve en
+        `InvalidIDTokenError`, una subclase de `OAuthError`, y versiones anteriores lanzaban el
+        `JoseError` sin envolver.
+        """
         try:
             token = await self._client.authorize_access_token(request)
         except MismatchingStateError as error:  # antes que OAuthError: es una subclase
             raise _login_failed("state_invalido", error) from None
+        except InvalidIDTokenError as error:
+            # Antes que OAuthError, que es su clase base: authlib 1.10 envuelve aquí el JoseError
+            # del id_token (firma, emisor, destinatario, expiración o nonce).
+            raise _login_failed("id_token_invalido", error) from None
         except OAuthError as error:
             reason = "cancelado" if error.error == "access_denied" else "error_proveedor"
             raise _login_failed(reason, error) from None
-        except JoseError as error:  # firma, emisor, destinatario, expiración o nonce
+        except JoseError as error:  # por si algún camino lo sigue lanzando sin envolver
             raise _login_failed("id_token_invalido", error) from None
         except httpx2.HTTPError as error:
             raise _login_failed("red", error) from None
