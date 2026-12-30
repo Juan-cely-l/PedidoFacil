@@ -4,7 +4,7 @@
 
 **Creada**: 2026-12-30
 
-**Estado**: Borrador, pendiente de revisión de Juan Esteban. D1 decidida por él el 2026-12-30.
+**Estado**: Aprobada por Juan Esteban el 2026-12-30. D1 la decidió él, y D2, D5 y D6 quedaron aprobadas como estaban propuestas.
 
 ## Por qué
 
@@ -90,7 +90,7 @@ su chat, para no escribirle a mano.
   vencidos: al arrancar la app, al crear una cotización y al emitir un enlace del catálogo (D6). Se
   prueba congelando el reloj con `time-machine`.
 
-## Decisiones que necesita el autor
+## Decisiones del autor
 
 **D1. Dónde guardar el chat del cliente. DECIDIDO por el autor el 2026-12-30: se guarda en la
 cotización y se borra al confirmar, o a los 30 días si nunca se confirma.** Hoy el chat (`chat_ref`) solo vive en el enlace del
