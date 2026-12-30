@@ -20,7 +20,9 @@ from sqlmodel import Session
 from app.db import build_engine
 from app.dependencies import get_quote_extractor
 from tests.doubles import (
+    DEFAULT_TIMEOUT_SECONDS,
     EMPTY_EXTRACTION,
+    SHORT_TIMEOUT_SECONDS,
     ReferenceCatalog,
     ScriptedModel,
     extraction_model,
@@ -35,10 +37,6 @@ from tests.doubles import (
 MESSAGE = "MENSAJE-CENTINELA dos cafes para DIRECCION-CENTINELA"
 SENTINELS = ("MENSAJE-CENTINELA", "DIRECCION-CENTINELA")
 LOGGER = "pedidofacil.quotes"
-# PED-121: solo el caso de tiempo agotado usa el tiempo corto (con slow_model(1), que tarda más).
-# Los demás no deben depender del reloj: en la CI, la primera corrida del agente tardó 318 ms.
-SHORT_TIMEOUT_SECONDS = 0.2
-DEFAULT_TIMEOUT_SECONDS = 10.0
 
 
 @pytest.fixture

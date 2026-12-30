@@ -20,9 +20,11 @@ from app.dependencies import get_quote_extractor
 from app.models.catalog import Product
 from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReason
 from tests.doubles import (
+    DEFAULT_TIMEOUT_SECONDS,
     EMPTY_EXTRACTION,
     MAIN_BUSINESS_ID,
     OTHER_BUSINESS_QUOTES,
+    SHORT_TIMEOUT_SECONDS,
     ReferenceCatalog,
     ScriptedModel,
     extraction_model,
@@ -464,9 +466,16 @@ NOTICES = {
 
 
 @pytest.fixture
-def short_timeout(auth_app: FastAPI, use_model: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = auth_app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
-    monkeypatch.setattr(auth_app.state, "settings", settings)
+def set_ai_timeout(
+    auth_app: FastAPI, use_model: None, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[float], None]:
+    """Fija el tiempo de espera de la IA; cada caso elige el suyo (PED-121)."""
+
+    def _set(seconds: float) -> None:
+        settings = auth_app.state.settings.model_copy(update={"ai_timeout_seconds": seconds})
+        monkeypatch.setattr(auth_app.state, "settings", settings)
+
+    return _set
 
 
 # id: (resultado esperado, modelo). Sin modelo, la IA queda desactivada: sin sustituir nada, la
@@ -492,10 +501,12 @@ def test_cada_falla_de_la_ia_lleva_al_borrador_con_su_aviso(
     client: TestClient,
     auth_app: FastAPI,
     ref: ReferenceCatalog,
-    short_timeout: None,
+    set_ai_timeout: Callable[[float], None],
     case: tuple[AiOutcome, Callable[[], ScriptedModel] | None],
 ) -> None:
     outcome, build_model = case
+    timeout = SHORT_TIMEOUT_SECONDS if outcome is AiOutcome.TIMEOUT else DEFAULT_TIMEOUT_SECONDS
+    set_ai_timeout(timeout)
     if build_model is not None:
         _install(auth_app, build_model())
 

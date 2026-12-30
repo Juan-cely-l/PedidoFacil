@@ -168,6 +168,13 @@ def extraction_model(payload: dict[str, object]) -> ScriptedModel:
     return ScriptedModel(respond)
 
 
+# PED-121: tiempos de espera de la IA en las pruebas. Solo los casos de tiempo agotado usan el corto
+# (con slow_model(1), que tarda más); los demás no deben depender del reloj: en la CI, la primera
+# corrida del agente tardó 318 ms y el tiempo corto le ganó a un error del proveedor.
+SHORT_TIMEOUT_SECONDS = 0.2
+DEFAULT_TIMEOUT_SECONDS = 10.0
+
+
 def slow_model(seconds: float) -> ScriptedModel:
     """Modelo que tarda `seconds` antes de responder una extracción vacía."""
 
