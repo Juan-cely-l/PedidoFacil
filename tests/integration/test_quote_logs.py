@@ -35,6 +35,10 @@ from tests.doubles import (
 MESSAGE = "MENSAJE-CENTINELA dos cafes para DIRECCION-CENTINELA"
 SENTINELS = ("MENSAJE-CENTINELA", "DIRECCION-CENTINELA")
 LOGGER = "pedidofacil.quotes"
+# PED-121: solo el caso de tiempo agotado usa el tiempo corto (con slow_model(1), que tarda más).
+# Los demás no deben depender del reloj: en la CI, la primera corrida del agente tardó 318 ms.
+SHORT_TIMEOUT_SECONDS = 0.2
+DEFAULT_TIMEOUT_SECONDS = 10.0
 
 
 @pytest.fixture
@@ -88,8 +92,10 @@ def _quote_with(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     model: ScriptedModel | FallbackModel,
+    *,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> int:
-    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
+    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": timeout_seconds})
     monkeypatch.setattr(app.state, "settings", settings)
     agent = quote_agent(extraction_model(EMPTY_EXTRACTION))
     app.dependency_overrides[get_quote_extractor] = lambda: agent
@@ -118,7 +124,8 @@ def test_cada_falla_deja_un_warning_con_resultado_tipo_y_duracion_sin_el_mensaje
     app = client.app
     assert isinstance(app, FastAPI)
 
-    _quote_with(app, client, monkeypatch, build_model())
+    timeout = SHORT_TIMEOUT_SECONDS if outcome == "timeout" else DEFAULT_TIMEOUT_SECONDS
+    _quote_with(app, client, monkeypatch, build_model(), timeout_seconds=timeout)
 
     (record,) = [r for r in log.records if r.name == LOGGER and r.levelno == logging.WARNING]
     text_logged = record.getMessage()
