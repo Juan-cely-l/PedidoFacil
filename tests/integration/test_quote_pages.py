@@ -6,22 +6,25 @@ hora de Colombia se prueban congelando el reloj con time-machine (FR-021).
 
 import datetime
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 import time_machine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic_ai.exceptions import ModelHTTPError
 from sqlmodel import Session, select
 
 from app.dependencies import get_quote_extractor
 from app.models.catalog import Product
 from app.models.quote import AiOutcome, LineStatus, Quote, QuoteLine, ReviewReason
 from tests.doubles import (
+    DEFAULT_TIMEOUT_SECONDS,
     EMPTY_EXTRACTION,
     MAIN_BUSINESS_ID,
     OTHER_BUSINESS_QUOTES,
+    SHORT_TIMEOUT_SECONDS,
     ReferenceCatalog,
     ScriptedModel,
     extraction_model,
@@ -32,6 +35,7 @@ from tests.doubles import (
     quote_agent,
     seed_reference_catalog,
     slow_model,
+    slow_raising_model,
     take_quote_number,
 )
 
@@ -462,26 +466,49 @@ NOTICES = {
 
 
 @pytest.fixture
-def short_timeout(auth_app: FastAPI, use_model: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = auth_app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
-    monkeypatch.setattr(auth_app.state, "settings", settings)
+def set_ai_timeout(
+    auth_app: FastAPI, use_model: None, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[float], None]:
+    """Fija el tiempo de espera de la IA; cada caso elige el suyo (PED-121)."""
+
+    def _set(seconds: float) -> None:
+        settings = auth_app.state.settings.model_copy(update={"ai_timeout_seconds": seconds})
+        monkeypatch.setattr(auth_app.state, "settings", settings)
+
+    return _set
 
 
-@pytest.mark.parametrize("outcome", NOTICES, ids=lambda outcome: outcome.value)
+# id: (resultado esperado, modelo). Sin modelo, la IA queda desactivada: sin sustituir nada, la
+# app de pruebas no tiene IA.
+AI_FAILURES: dict[str, tuple[AiOutcome, Callable[[], ScriptedModel] | None]] = {
+    "timeout": (AiOutcome.TIMEOUT, lambda: slow_model(1)),
+    "provider_error": (AiOutcome.PROVIDER_ERROR, lambda: failing_model(503)),
+    # PED-121: un 503 que llega a los 0,3 s, como la primera corrida lenta del agente en la CI.
+    "provider_error_lento": (
+        AiOutcome.PROVIDER_ERROR,
+        lambda: slow_raising_model(0.3, ModelHTTPError(503, "modelo-falso")),
+    ),
+    "invalid_output": (
+        AiOutcome.INVALID_OUTPUT,
+        lambda: extraction_model({"lines": "no es una lista"}),
+    ),
+    "disabled": (AiOutcome.DISABLED, None),
+}
+
+
+@pytest.mark.parametrize("case", AI_FAILURES.values(), ids=AI_FAILURES.keys())
 def test_cada_falla_de_la_ia_lleva_al_borrador_con_su_aviso(
     client: TestClient,
     auth_app: FastAPI,
     ref: ReferenceCatalog,
-    short_timeout: None,
-    outcome: AiOutcome,
+    set_ai_timeout: Callable[[float], None],
+    case: tuple[AiOutcome, Callable[[], ScriptedModel] | None],
 ) -> None:
-    if outcome is not AiOutcome.DISABLED:  # sin sustituir nada, la app de pruebas no tiene IA
-        models = {
-            AiOutcome.TIMEOUT: slow_model(1),
-            AiOutcome.PROVIDER_ERROR: failing_model(503),
-            AiOutcome.INVALID_OUTPUT: extraction_model({"lines": "no es una lista"}),
-        }
-        _install(auth_app, models[outcome])
+    outcome, build_model = case
+    timeout = SHORT_TIMEOUT_SECONDS if outcome is AiOutcome.TIMEOUT else DEFAULT_TIMEOUT_SECONDS
+    set_ai_timeout(timeout)
+    if build_model is not None:
+        _install(auth_app, build_model())
 
     quote_id = _post_quote(client, "dos tortas medianas")  # 303
     html = client.get(f"/cotizaciones/{quote_id}").text

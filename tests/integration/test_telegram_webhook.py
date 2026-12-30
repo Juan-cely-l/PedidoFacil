@@ -33,8 +33,10 @@ from app.services.telegram_replies import (
     start_text,
 )
 from tests.doubles import (
+    DEFAULT_TIMEOUT_SECONDS,
     EMPTY_EXTRACTION,
     OTHER_BUSINESS_QUOTES,
+    SHORT_TIMEOUT_SECONDS,
     RecordingSender,
     ReferenceCatalog,
     ScriptedModel,
@@ -419,7 +421,9 @@ def test_si_la_ia_falla_el_cliente_sabe_que_el_duenio_revisara_y_se_le_avisa(
     _seed(telegram)
     app = telegram.app
     assert isinstance(app, FastAPI)
-    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
+    # PED-121: el tiempo corto solo donde se espera que se agote; los demás, sin carrera.
+    timeout = SHORT_TIMEOUT_SECONDS if case == "tiempo_agotado" else DEFAULT_TIMEOUT_SECONDS
+    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": timeout})
     monkeypatch.setattr(app.state, "settings", settings)
     models = {
         "tiempo_agotado": slow_model(1),
@@ -1044,7 +1048,9 @@ def test_a6_h_si_la_ia_falla_la_respuesta_trae_el_boton_y_el_aviso_no(
     _seed(telegram)
     app = telegram.app
     assert isinstance(app, FastAPI)
-    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": 0.2})
+    # PED-121: el tiempo corto solo donde se espera que se agote; los demás, sin carrera.
+    timeout = SHORT_TIMEOUT_SECONDS if case == "tiempo_agotado" else DEFAULT_TIMEOUT_SECONDS
+    settings = app.state.settings.model_copy(update={"ai_timeout_seconds": timeout})
     monkeypatch.setattr(app.state, "settings", settings)
     models = {
         "tiempo_agotado": slow_model(1),
