@@ -40,8 +40,9 @@ su chat, para no escribirle a mano.
 
 1. **Dado** una cotización que llegó por el bot, sin líneas «Por revisar» y sin datos de entrega
    «Por confirmar», **cuando** el dueño toca «Confirmar pedido», **entonces** la cotización pasa a
-   «Confirmada» y el cliente recibe en su chat el resumen: productos, cantidades, precios,
-   total, modalidad de entrega, día y hora.
+   «Confirmada» y el cliente recibe en su chat el resumen: productos, cantidades, precios y
+   total, y la modalidad de entrega, el día y la hora solo si quedaron indicados (la entrega es
+   opcional, como en la spec 007). Lo que falta no se muestra: no aparece «Sin fecha».
 2. **Dado** una cotización con líneas «Por revisar» o datos «Por confirmar», **cuando** el dueño la
    abre, **entonces** «Confirmar pedido» no está disponible y la página dice qué falta.
 3. **Dado** que el envío falla (el cliente bloqueó el bot o Telegram no responde), **cuando** el
@@ -62,15 +63,32 @@ su chat, para no escribirle a mano.
   la entrega.
 - **FR-003**: El aviso DEBE construirse solo con datos guardados (precios del catálogo ya copiados
   en las líneas). La IA no interviene ni calcula nada (constitución).
-- **FR-004**: El aviso DEBE salir por el mismo canal y al mismo chat del que llegó el pedido, a
-  través de la interfaz de canales existente (`ChannelSender`), para que WhatsApp la reutilice.
-- **FR-005**: Confirmar DEBE ser idempotente: un segundo intento sobre una cotización confirmada no
-  envía otro aviso.
-- **FR-006**: El resultado del envío (enviado o fallido, con el tipo de error) DEBE quedar guardado
-  y registrado, sin el texto del mensaje ni el chat del cliente en los registros.
+- **FR-004**: Toda cotización que llega por un canal, sea desde el catálogo (`origin=catalogo`) o
+  por texto libre (`origin=mensaje`), DEBE guardar al crearse el canal, el chat (`chat_ref`) y el
+  usuario del cliente (`customer_username`, si lo tiene). El aviso DEBE salir por ese canal y a ese
+  chat, a través de la interfaz de canales existente (`ChannelSender`), para que WhatsApp la
+  reutilice. Una cotización creada en la web no tiene esos datos (escenario 4).
+- **FR-005**: Confirmar DEBE ser idempotente y enviar el aviso **como máximo una vez**:
+  - el paso de `borrador` a `confirmada` es una sola actualización condicional
+    (`UPDATE … WHERE status = 'borrador'`), y solo la petición que la gana envía el aviso; la otra
+    ve la cotización ya confirmada y no envía nada;
+  - en esa misma transacción el aviso queda `pendiente`; después de enviarlo pasa a `enviado` o
+    `fallido`;
+  - no hay reintentos automáticos. Si el proceso cae entre el envío y el registro, el aviso queda
+    `pendiente` y la página lo muestra como «No sabemos si le llegó», con el usuario del cliente
+    para escribirle a mano. Se prefiere perder un aviso, que el dueño ve, a enviar uno duplicado.
+- **FR-006**: El resultado del envío (`pendiente`, `enviado` o `fallido`, con el tipo de error)
+  DEBE quedar guardado y registrado, sin el texto del mensaje ni el chat del cliente en los
+  registros.
 - **FR-007**: Una cotización confirmada NO DEBE poder editarse.
 - **FR-008**: El texto del aviso DEBE estar en español, sin comandos, y terminar con cómo
   responder (por ejemplo: «Si algo no está bien, respóndenos por aquí»).
+- **FR-009**: El chat del cliente (`chat_ref`) DEBE borrarse de la cotización en cuanto se guarda
+  el resultado del envío, o si nunca se confirma, a los 30 días de creada. El canal y el usuario
+  (`customer_username`) se conservan hasta los 30 días, para mostrar a quién escribir si el aviso
+  falló (D5). La limpieza de los 30 días corre en momentos que ya existen, como la de los enlaces
+  vencidos: al arrancar la app, al crear una cotización y al emitir un enlace del catálogo (D6). Se
+  prueba congelando el reloj con `time-machine`.
 
 ## Decisiones que necesita el autor
 
@@ -83,7 +101,8 @@ necesario. Alternativa: no guardarlo y avisar solo si el enlace sigue vigente, a
 cuanto el dueño tarda un día.
 
 **D2. Pedidos que llegan por texto libre.** Las cotizaciones con `origin=mensaje` también saben de
-qué chat llegaron cuando se crean. Propuesta: guardarles el chat igual que en D1.
+qué chat llegaron cuando se crean. Propuesta, ya escrita en FR-004: guardarles el chat igual que en
+D1, para que el aviso funcione con los dos orígenes.
 
 **D3. ¿Cancelar o rechazar?** Fuera de alcance por ahora. Propuesta: una historia aparte si hace
 falta («No podemos hacer tu pedido»).
@@ -91,6 +110,18 @@ falta («No podemos hacer tu pedido»).
 **D4. WhatsApp.** Fuera de alcance: el canal no existe. Cuando exista, un aviso después de 24 horas
 necesitará una plantilla «utility» aprobada y pagada (ver la fuente arriba). Esto va al ADR 0006 y
 a la historia del canal.
+
+**D5. Hasta cuándo se conserva el usuario del cliente.** Para que la página muestre el `@usuario`
+cuando el aviso falla (escenario 3) o queda `pendiente`, ese dato no puede borrarse al confirmar.
+Propuesta: borrar el chat (`chat_ref`) en cuanto se conoce el resultado del envío, y conservar solo
+el usuario durante los mismos 30 días. Alternativa: borrarlo todo al confirmar y no mostrar el
+usuario.
+
+**D6. Si no hay actividad, la limpieza espera.** La app no tiene tareas programadas (Render, plan
+gratuito). Con la limpieza de FR-009, si nadie usa la app, los datos de más de 30 días se borran en
+la siguiente actividad, no justo el día 30. Propuesta: aceptarlo, porque mientras nadie usa la app
+tampoco nadie lee esos datos. Alternativa: un job programado de GitHub Actions que llame a un
+endpoint de limpieza protegido.
 
 ## Criterios de éxito
 
