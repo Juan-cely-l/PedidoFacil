@@ -68,7 +68,10 @@ su chat, para no escribirle a mano.
   usuario del cliente (`customer_username`, si lo tiene). El aviso DEBE salir por ese canal y a ese
   chat, a través de la interfaz de canales existente (`ChannelSender`), para que WhatsApp la
   reutilice. Una cotización creada en la web no tiene esos datos (escenario 4).
-- **FR-005**: Confirmar DEBE ser idempotente y enviar el aviso **como máximo una vez**:
+- **FR-005**: Confirmar DEBE ser idempotente y enviar el aviso **como máximo una vez**. Lo que
+  sigue sobre el aviso solo aplica si la cotización tiene a quién avisar (canal y chat guardados);
+  si no los tiene (escenario 4), se confirma igual con la misma actualización condicional, no se
+  crea ningún aviso y su estado queda `sin_destinatario`:
   - el paso de `borrador` a `confirmada` es una sola actualización condicional
     (`UPDATE … WHERE status = 'borrador'`), y solo la petición que la gana envía el aviso; la otra
     ve la cotización ya confirmada y no envía nada;
@@ -77,9 +80,10 @@ su chat, para no escribirle a mano.
   - no hay reintentos automáticos. Si el proceso cae entre el envío y el registro, el aviso queda
     `pendiente` y la página lo muestra como «No sabemos si le llegó», con el usuario del cliente
     para escribirle a mano. Se prefiere perder un aviso, que el dueño ve, a enviar uno duplicado.
-- **FR-006**: El resultado del envío (`pendiente`, `enviado` o `fallido`, con el tipo de error)
-  DEBE quedar guardado y registrado, sin el texto del mensaje ni el chat del cliente en los
-  registros.
+- **FR-006**: El estado del aviso (`sin_destinatario`, `pendiente`, `enviado` o `fallido`, con el
+  tipo de error cuando falla) DEBE quedar guardado y registrado, sin el texto del mensaje ni el
+  chat del cliente en los registros. `sin_destinatario` no es un fallo: la página dice que no hay
+  a quién avisar (escenario 4).
 - **FR-007**: Una cotización confirmada NO DEBE poder editarse.
 - **FR-008**: El texto del aviso DEBE estar en español, sin comandos, y terminar con cómo
   responder (por ejemplo: «Si algo no está bien, respóndenos por aquí»).
