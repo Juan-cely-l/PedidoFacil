@@ -1,5 +1,21 @@
 <!--
 Informe de impacto de sincronización (Sync Impact Report)
+- Cambio de versión: 2.1.0 → 2.2.0 (MINOR; enmienda del 2026-12-30, PED-90)
+- Origen: cambio de alcance pedido por el autor. PED-90 (HU-16) deja de ser «enviar la cotización
+  desde la web con enlaces `wa.me` y `t.me/share`» y pasa a ser el aviso automático al cliente
+  cuando el dueño confirma el pedido, por el mismo canal del que llegó
+  (specs/010-aviso-al-confirmar, aprobada por el autor el 2026-12-30).
+- Motivo: la spec 010 pide que el bot le escriba al cliente al confirmar; el preámbulo y la pila
+  tecnológica describían PED-90 como envío manual con enlaces, y la constitución prevalece.
+- Por qué MINOR y no PATCH: se amplía materialmente lo que la aplicación hace por los canales (el
+  bot ya no solo responde: también avisa al cliente cuando el dueño confirma). No se retira ni se
+  redefine ningún principio, así que no es MAJOR.
+- Principios modificados: ninguno.
+- Secciones modificadas: el preámbulo (alcance de PED-90) y la pila tecnológica (el aviso sale por
+  el adaptador del canal; los enlaces `wa.me` y `t.me/share` siguen permitidos, pero ya no son el
+  alcance de PED-90).
+- Plantillas dependientes: no se modifican. CLAUDE.md no describe PED-90.
+- TODO diferidos: ninguno.
 - Cambio de versión: 2.0.0 → 2.1.0 (MINOR; enmienda del 2026-12-08, PED-112)
 - Origen: enmienda originada en el trabajo, no cambio de alcance. La prueba de concurrencia de la
   numeración de cotizaciones de PED-112 (specs/006-aislamiento-entre-negocios, research R13) solo
@@ -125,11 +141,11 @@ mensaje del cliente. Una IA identifica los productos que pide el cliente; la apl
 cotización con los precios del catálogo y, cuando el cliente acepta, la convierte en pedido
 (alcance aún no construido: PED-91, HU-17). Un bot de Telegram atiende únicamente a los
 clientes: hoy les entrega la cotización por Telegram (PED-93, HU-20) y avisa al dueño de cada
-una (PED-101, HU-22). El envío de la cotización desde la web con enlaces `wa.me` y `t.me/share`
-es alcance aún no construido (PED-90, HU-16). La aplicación no lleva inventario ni registra
-compras. No existe página pública de seguimiento. Es un proyecto individual gestionado con Scrum
-en Jira (proyecto PED). Se entregó como trabajo académico (Ingeniería de Software) el jueves
-2026-11-26 y continúa sin plazo en su versión 2.
+una (PED-101, HU-22). Avisar automáticamente al cliente, por el mismo canal, cuando el dueño
+confirma la cotización es alcance aún no construido (PED-90, HU-16). La aplicación no lleva
+inventario ni registra compras. No existe página pública de seguimiento. Es un proyecto
+individual gestionado con Scrum en Jira (proyecto PED). Se entregó como trabajo académico
+(Ingeniería de Software) el jueves 2026-11-26 y continúa sin plazo en su versión 2.
 
 ## Principios fundamentales
 
@@ -189,8 +205,9 @@ proyecto individual no tiene.
 - Extracción con Pydantic AI y Gemini.
 - Integración con la Bot API de Telegram mediante llamadas directas con `httpx2` y un webhook en
   FastAPI; NO DEBEN usarse librerías de bots.
-- Envío de cotizaciones desde la web por WhatsApp y Telegram con enlaces `wa.me` y
-  `t.me/share`.
+- El aviso al cliente cuando el dueño confirma (PED-90) sale por el adaptador del canal del que
+  llegó el pedido. Los enlaces `wa.me` y `t.me/share` siguen permitidos para enviar a mano desde la
+  web, pero no son el alcance de PED-90.
 - Telegram y WhatsApp son canales de mensajería; WhatsApp se integra mediante su API, con un
   número por negocio. La lógica DEBE vivir en los servicios y NUNCA en el adaptador del canal
   (ADR 0006).
@@ -298,4 +315,4 @@ que no entrega las filas ajenas, el aislamiento no depende de que cada consulta 
   DEBE justificarse en la sección de complejidad (Complexity Tracking) de `plan.md`.
 - La guía operativa para el agente de desarrollo está en `CLAUDE.md`.
 
-**Versión**: 2.1.0 | **Ratificada**: 2026-11-11 | **Última enmienda**: 2026-12-08
+**Versión**: 2.2.0 | **Ratificada**: 2026-11-11 | **Última enmienda**: 2026-12-30
