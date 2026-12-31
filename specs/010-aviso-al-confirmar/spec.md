@@ -5,6 +5,8 @@
 **Creada**: 2026-12-30
 
 **Estado**: Aprobada por Juan Esteban el 2026-12-30. D1 la decidió él, y D2, D5 y D6 quedaron aprobadas como estaban propuestas.
+Enmendada el 2026-12-30 por decisión del autor durante el plan (research R9): FR-002 exige al
+menos una línea lista, y la limpieza de FR-009 y D6 ya no corre al arrancar.
 
 ## Por qué
 
@@ -60,7 +62,8 @@ su chat, para no escribirle a mano.
 - **FR-001**: La cotización DEBE tener el estado `confirmada`, además de `borrador`, con la fecha y
   hora de confirmación.
 - **FR-002**: Confirmar DEBE exigir que no queden líneas «Por revisar» ni marcas «Por confirmar» en
-  la entrega.
+  la entrega, y que la cotización tenga al menos una línea lista (enmienda del 2026-12-30: sin
+  ella, el cliente recibiría un aviso con total $ 0).
 - **FR-003**: El aviso DEBE construirse solo con datos guardados (precios del catálogo ya copiados
   en las líneas). La IA no interviene ni calcula nada (constitución).
 - **FR-004**: Toda cotización que llega por un canal, sea desde el catálogo (`origin=catalogo`) o
@@ -91,7 +94,9 @@ su chat, para no escribirle a mano.
   el resultado del envío, o si nunca se confirma, a los 30 días de creada. El canal y el usuario
   (`customer_username`) se conservan hasta los 30 días, para mostrar a quién escribir si el aviso
   falló (D5). La limpieza de los 30 días corre en momentos que ya existen, como la de los enlaces
-  vencidos: al arrancar la app, al crear una cotización y al emitir un enlace del catálogo (D6). Se
+  vencidos: al crear una cotización y al emitir un enlace del catálogo (D6). No corre al arrancar
+  la app (enmienda del 2026-12-30): la spec 001 (SC-008) exige que el arranque no toque la base,
+  para que Neon pueda suspenderse. Se
   prueba congelando el reloj con `time-machine`.
 
 ## Decisiones del autor
@@ -130,6 +135,12 @@ gratuito). Con la limpieza de FR-009, si nadie usa la app, los datos de más de 
 la siguiente actividad, no justo el día 30. Propuesta: aceptarlo, porque mientras nadie usa la app
 tampoco nadie lee esos datos. Alternativa: un job programado de GitHub Actions que llame a un
 endpoint de limpieza protegido.
+
+Enmienda del 2026-12-30 (decisión del autor durante el plan): «la siguiente actividad» es crear
+una cotización o emitir un enlace, no arrancar la app. Un arranque no es uso real: Render reinicia
+el servicio cuando quiere, y la spec 001 (SC-008) y la prueba
+`test_sin_la_variable_el_arranque_no_toca_la_base_ni_registra_nada` exigen que el arranque no
+toque la base.
 
 ## Criterios de éxito
 
